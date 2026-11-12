@@ -4,7 +4,7 @@ import amberLogo from './amber-logo.png';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Bell, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, Mail, RotateCcw, Scale,
-  Sun, Users,
+  Settings2, Smartphone, Sun, Users,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
@@ -13,7 +13,7 @@ import { fmtLong } from '../lib/dates';
 import { advanceDays, run0830, setDate } from '../sim/clock';
 import { useStore } from '../store/store';
 import { DemoScriptPanel } from './DemoScript';
-import { initials, PERSONAS } from './personas';
+import { homeOf, initials, navOf, PERSONAS, type NavKey } from './personas';
 
 const btn = 'inline-flex h-8 items-center gap-1.5 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium text-ink hover:border-accent hover:text-accent';
 
@@ -36,12 +36,11 @@ export function Shell() {
 }
 
 function TopBar({ script, onScript }: { script: boolean; onScript: () => void }) {
-  const navigate = useNavigate();
-  const resetDemo = useStore((s) => s.resetDemo);
-  const unreadMail = useStore((s) => s.emails.length);
+  const today = useStore((s) => s.demoToday);
+  const home = useStore((s) => homeOf(s.currentPersonId));
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-line bg-surface px-4">
-      <NavLink to="/tower" className="flex items-center gap-2.5 pr-2">
+      <NavLink to={home} className="flex items-center gap-2.5 pr-2">
         <img src={amberLogo} alt="Amber" className="h-7 w-auto" />
         <span aria-hidden className="h-7 w-px bg-line" />
         <span className="leading-tight">
@@ -49,53 +48,74 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
           <span className="block text-[11px] text-ink-2">Amber · R&amp;D</span>
         </span>
       </NavLink>
-      <Clock />
+      <span className="flex items-center gap-1.5 font-mono text-[13px] font-medium">
+        <CalendarDays size={14} className="text-accent" aria-hidden />{fmtLong(today)}
+      </span>
       <div className="ml-auto flex items-center gap-2">
-        <button type="button" className={cx(btn, script && 'border-accent bg-accent-soft text-accent')} aria-pressed={script} onClick={onScript}>
-          <BookOpen size={14} aria-hidden /> Demo script
-        </button>
         <PersonaSwitcher />
         <Bell_ />
-        <NavLink to="/outbox" className={({ isActive }) => cx(btn, isActive && 'border-accent text-accent')} title="Simulated Outbox">
-          <Mail size={14} aria-hidden /> Outbox
-          <span className="num rounded bg-canvas px-1 text-[11px] text-ink-2">{unreadMail}</span>
-        </NavLink>
-        <button
-          type="button"
-          className={btn}
-          onClick={() => { resetDemo(); navigate('/tower'); }}
-          title="Restore the 13 Oct seed state"
-        >
-          <RotateCcw size={14} aria-hidden /> Reset demo
-        </button>
+        <DemoMenu script={script} onScript={onScript} />
       </div>
     </header>
   );
 }
 
-function Clock() {
+/** Presenter-only controls (clock, digest, script, outbox, reset), kept out of the users' way. */
+function DemoMenu({ script, onScript }: { script: boolean; onScript: () => void }) {
+  const navigate = useNavigate();
   const today = useStore((s) => s.demoToday);
+  const resetDemo = useStore((s) => s.resetDemo);
+  const mail = useStore((s) => s.emails.length);
+  const item = 'flex w-full items-center gap-2 rounded-input px-2 py-1.5 text-left text-[13px] hover:bg-accent-soft';
   return (
-    <div className="flex items-center gap-1.5 rounded-card border border-line bg-canvas py-1 pl-3 pr-1">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-ink-2">Demo clock</span>
-      <label className="relative ml-1 flex items-center gap-1.5 font-mono text-[13px] font-medium">
-        <CalendarDays size={14} className="text-accent" aria-hidden />
-        {fmtLong(today)}
-        <input
-          type="date"
-          aria-label="Set demo date"
-          value={today}
-          onChange={(e) => e.target.value && setDate(e.target.value)}
-          className="absolute inset-0 cursor-pointer opacity-0"
-        />
-      </label>
-      <span className="mx-1 h-5 w-px bg-line" aria-hidden />
-      <button type="button" className={btn} onClick={() => advanceDays(1)}>+1 day</button>
-      <button type="button" className={btn} onClick={() => advanceDays(7)}>+1 week</button>
-      <button type="button" className={btn} onClick={run0830} title="Send the 08:30 digest to everyone with items due">
-        <Sun size={14} aria-hidden /> Run 08:30
-      </button>
-    </div>
+    <Popover.Root>
+      <Popover.Trigger className={btn} aria-label="Demo controls">
+        <Settings2 size={14} aria-hidden /> Demo <ChevronDown size={12} aria-hidden />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 w-72 rounded-card border border-line bg-surface p-2 shadow-popover">
+          <div className="mb-2 flex items-center justify-between px-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-2">Presenter controls</span>
+            <SimulatedTag label="Demo" />
+          </div>
+          <label className="flex items-center gap-2 px-2 py-1 text-[13px]">
+            <span className="text-ink-2">Demo date</span>
+            <input type="date" aria-label="Set demo date" value={today}
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+              className="ml-auto rounded-input border border-line px-1.5 py-0.5 font-mono text-[12px]" />
+          </label>
+          <div className="flex gap-1.5 px-2 py-1">
+            <button type="button" className={btn} onClick={() => advanceDays(1)}>+1 day</button>
+            <button type="button" className={btn} onClick={() => advanceDays(7)}>+1 week</button>
+            <button type="button" className={btn} onClick={run0830} title="Send the 08:30 digest to everyone with items due">
+              <Sun size={14} aria-hidden /> Run 08:30
+            </button>
+          </div>
+          <div className="my-1.5 h-px bg-line" />
+          <Popover.Close asChild>
+            <button type="button" className={cx(item, script && 'text-accent')} aria-pressed={script} onClick={onScript}>
+              <BookOpen size={14} aria-hidden /> {script ? 'Hide demo script' : 'Show demo script'}
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} onClick={() => navigate('/my-day?phone=1')}>
+              <Smartphone size={14} aria-hidden /> My Day in a phone frame
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} onClick={() => navigate('/outbox')}>
+              <Mail size={14} aria-hidden /> Simulated outbox <span className="num ml-auto text-[11px] text-ink-2">{mail}</span>
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} title="Restore the 13 Oct seed state"
+              onClick={() => { resetDemo(); navigate(homeOf(useStore.getState().currentPersonId)); }}>
+              <RotateCcw size={14} aria-hidden /> Reset demo
+            </button>
+          </Popover.Close>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -198,15 +218,16 @@ function Rail() {
     const me = s.people.find((p) => p.id === s.currentPersonId);
     return me && s.teams.some((t) => t.id === me.teamId && t.kind === 'model') ? me.teamId : 'rac';
   });
-  const items: { to: string; label: string; short?: string; icon: ReactNode }[] = [
-    { to: '/tower', label: 'Control Tower', short: 'Tower', icon: <LayoutDashboard size={18} /> },
-    { to: `/team/${teamId}`, label: 'Team', icon: <Users size={18} /> },
-    { to: '/my-day', label: 'My Day', icon: <ClipboardList size={18} /> },
-    { to: '/projects', label: 'Projects', icon: <FolderKanban size={18} /> },
-    { to: '/meetings', label: 'Meetings', icon: <CalendarDays size={18} /> },
-    { to: '/ledger', label: 'Delay ledger', short: 'Ledger', icon: <Scale size={18} /> },
-    { to: '/outbox', label: 'Outbox', icon: <Mail size={18} /> },
+  const nav = useStore((s) => navOf(s.currentPersonId));
+  const all: { key: NavKey; to: string; label: string; short?: string; icon: ReactNode }[] = [
+    { key: 'tower', to: '/tower', label: 'Control Tower', short: 'Tower', icon: <LayoutDashboard size={18} /> },
+    { key: 'team', to: `/team/${teamId}`, label: 'Team', icon: <Users size={18} /> },
+    { key: 'myday', to: '/my-day', label: 'My Day', icon: <ClipboardList size={18} /> },
+    { key: 'projects', to: '/projects', label: 'Projects', icon: <FolderKanban size={18} /> },
+    { key: 'meetings', to: '/meetings', label: 'Meetings', icon: <CalendarDays size={18} /> },
+    { key: 'ledger', to: '/ledger', label: 'Delay ledger', short: 'Ledger', icon: <Scale size={18} /> },
   ];
+  const items = all.filter((i) => nav.includes(i.key));
   return (
     <nav aria-label="Main" className="sticky top-14 flex h-[calc(100vh-3.5rem)] w-[72px] shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
       {items.map((i) => (

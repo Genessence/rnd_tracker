@@ -1,46 +1,33 @@
-// #/tower: the head's one screen. KPIs, exceptions inbox, blocker heatmap, load and the portfolio board.
-import * as HoverCard from '@radix-ui/react-hover-card';
-import { AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarPlus, CalendarX, Check, ChevronRight, CornerUpLeft, Gavel, Reply, ShieldCheck, UserPlus } from 'lucide-react';
-import { AddTaskButton, NewProjectButton } from '../project/LeadActions';
+// #/tower: the head's one screen. Exceptions inbox, projects at red, blocker heatmap.
+import { AlertTriangle, Bell, CalendarCheck, CalendarPlus, Check, ChevronRight, CornerUpLeft, Reply, ShieldCheck, UserPlus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, KpiTile, RagDot, WaitingChip, type KpiTileProps } from '../../design';
-import { countTasks, isOpen, needsHead, projectsAtRed } from '../../domain/metrics';
+import { cx, DatePair, WaitingChip } from '../../design';
+import { isOpen } from '../../domain/metrics';
 import { headId } from '../../domain/rules';
-import { ASK_LABEL, type Decision, type Exception, type ExceptionAction, type Project, type RuleId } from '../../domain/types';
+import { ASK_LABEL, type Decision, type Exception, type ExceptionAction, type RuleId } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtLong, fmtShort } from '../../lib/dates';
 import { scheduleMeeting } from '../../sim/teams';
-import { AGE_BUCKETS, blockerHeatmap, isRequestLive, shortTeam, topLoad, useExceptions, useKpis } from '../../store/selectors';
+import { AGE_BUCKETS, blockerHeatmap, isRequestLive, shortTeam, useExceptions } from '../../store/selectors';
 import { useStore } from '../../store/store';
 
 export function TowerPage() {
   const today = useStore((s) => s.demoToday);
   const [filter, setFilter] = useState<Group>('ALL');
-  const pick = (g: Group) => { setFilter(g); document.getElementById('inbox')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   return (
     <>
       <PageHeader
         title="Control Tower"
         subtitle={<>As of <span className="font-mono text-ink">{fmtLong(today)}</span>. What needs you, and what is going wrong.</>}
-        actions={<><AddTaskButton /><NewProjectButton /></>}
       />
-      <ActionCards onPick={pick} />
-      <div className="mt-6 grid grid-cols-[minmax(0,1fr)_420px] gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)_420px] gap-6">
         <ExceptionsInbox filter={filter} setFilter={setFilter} />
         <div className="flex flex-col gap-6">
           <RedProjects />
           <BlockerHeatmap />
         </div>
       </div>
-      <details className="group mt-8">
-        <summary className="flex cursor-pointer list-none items-center gap-2 text-[15px] font-semibold text-ink-2 hover:text-ink">
-          <ChevronRight size={16} className="transition group-open:rotate-90" aria-hidden />Full numbers, team load and portfolio board
-        </summary>
-        <div className="mt-4"><KpiStrip /></div>
-        <div className="mt-6 max-w-[640px]"><LoadTop10 /></div>
-        <PortfolioBoard />
-      </details>
     </>
   );
 }
@@ -74,30 +61,6 @@ function useHeadInbox() {
   return useMemo(
     () => all.filter((e) => e.routedToId === head).sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.since.localeCompare(b.since)),
     [all, head],
-  );
-}
-
-function ActionCards({ onPick }: { onPick: (g: Group) => void }) {
-  const inbox = useHeadInbox();
-  const kpis = useKpis();
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const today = useStore((s) => s.demoToday);
-  const top = useMemo(() => blockerHeatmap(requests, today)[0], [requests, today]);
-  const inGroup = useInGroup();
-  const n = (g: Group) => inbox.filter((e) => inGroup(e, g)).length;
-  const cards = [
-    { g: 'DECIDE' as Group, n: n('DECIDE'), title: 'Decisions & input', sub: 'Decide or reply', icon: Gavel, tone: 'accent' },
-    { g: 'APPROVAL' as Group, n: n('APPROVAL'), title: 'Approvals & gates', sub: 'Approve, reject, or Go / Hold a gate', icon: ShieldCheck, tone: 'accent' },
-    { g: 'DATES' as Group, n: n('DATES'), title: 'Date extensions', sub: 'Accept the new date or push back', icon: CalendarX, tone: 'late' },
-    { g: 'PEOPLE' as Group, n: n('PEOPLE'), title: 'Involve people', sub: 'Bring the right person in', icon: UserPlus, tone: 'risk' },
-  ] as const;
-  return (
-    <section aria-label="Needs your attention" className="grid grid-cols-5 gap-3">
-      {cards.map((c) => <ActionCard key={c.g} n={c.n} title={c.title} sub={c.sub} icon={c.icon} tone={c.tone} onClick={() => onPick(c.g)} />)}
-      <ActionCard n={kpis.waiting} title="Waiting on other teams" icon={Ban} tone="wait" href={top ? `#/requests?to=${top.toId}` : '#/requests'}
-        sub={top ? <>Biggest blocker: <b className="text-ink">{shortTeam(teams.find((t) => t.id === top.toId)?.name ?? top.toId)}</b> ({top.total})</> : 'Nobody is blocked'} />
-    </section>
   );
 }
 
@@ -140,74 +103,6 @@ function RedProjects() {
           </li>
         ))}
       </ul>
-    </section>
-  );
-}
-
-// ---- KPI strip with per-team breakdown on hover ------------------------------------------------------------
-
-type KpiKey = 'open' | 'overdue' | 'dueThisWeek' | 'waiting' | 'needsHead' | 'projectsAtRed';
-const KPIS: { key: KpiKey; deck: keyof DeckRow; label: string; tone: KpiTileProps['tone'] }[] = [
-  { key: 'open', deck: 'openItems', label: 'Open items', tone: 'default' },
-  { key: 'overdue', deck: 'overdue', label: 'Overdue', tone: 'late' },
-  { key: 'dueThisWeek', deck: 'dueThisWeek', label: 'Due this week', tone: 'default' },
-  { key: 'waiting', deck: 'waitingOnOthers', label: 'Waiting on others', tone: 'wait' },
-  { key: 'needsHead', deck: 'needsHead', label: 'Needs head', tone: 'accent' },
-  { key: 'projectsAtRed', deck: 'projectsAtRed', label: 'Projects at red', tone: 'late' },
-];
-type DeckRow = { openItems: number; overdue: number; dueThisWeek: number; waitingOnOthers: number; needsHead: number; projectsAtRed: number };
-
-function KpiStrip() {
-  const total = useKpis();
-  const tasks = useStore((s) => s.tasks);
-  const decisions = useStore((s) => s.decisions);
-  const projects = useStore((s) => s.projects);
-  const teams = useStore((s) => s.teams);
-  const deckKpis = useStore((s) => s.deckKpis) as Record<string, DeckRow>;
-  const today = useStore((s) => s.demoToday);
-  const perTeam = useMemo(
-    () => Object.keys(deckKpis).map((teamId) => ({
-      teamId,
-      name: shortTeam(teams.find((t) => t.id === teamId)?.name ?? teamId),
-      k: { ...countTasks(tasks, today, teamId), needsHead: needsHead(tasks, decisions, teamId), projectsAtRed: projectsAtRed(projects, teamId) },
-    })),
-    [deckKpis, teams, tasks, decisions, projects, today],
-  );
-  const deckTotal = (k: keyof DeckRow) => Object.values(deckKpis).reduce((n, r) => n + r[k], 0);
-
-  return (
-    <section aria-label="Headline numbers" className="grid grid-cols-6 gap-3">
-      {KPIS.map(({ key, deck, label, tone }) => (
-        <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
-          <HoverCard.Trigger asChild>
-            <div tabIndex={0} className="outline-none">
-              <KpiTile
-                label={label}
-                value={total[key]}
-                tone={tone}
-                delta={total[key] - deckTotal(deck)}
-                hint={<span>vs 13 Oct deck <span className="num">{deckTotal(deck)}</span></span>}
-                className="w-full"
-              />
-            </div>
-          </HoverCard.Trigger>
-          <HoverCard.Portal>
-            <HoverCard.Content sideOffset={6} className="z-40 w-64 rounded-card border border-line bg-surface p-3 shadow-popover">
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-ink-2">{label} by team</div>
-              <table className="w-full text-table">
-                <tbody>
-                  {perTeam.map((t) => (
-                    <tr key={t.teamId} className="border-t border-line first:border-0">
-                      <td className="py-1"><Link to={`/team/${t.teamId}`} className="hover:text-accent">{t.name}</Link></td>
-                      <td className="num py-1 text-right">{t.k[key]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </HoverCard.Content>
-          </HoverCard.Portal>
-        </HoverCard.Root>
-      ))}
     </section>
   );
 }
@@ -576,118 +471,6 @@ function BlockerHeatmap() {
           ))}
         </tbody>
       </table>
-    </section>
-  );
-}
-
-// ---- Load per person ---------------------------------------------------------------------------------------
-
-function LoadTop10() {
-  const tasks = useStore((s) => s.tasks);
-  const people = useStore((s) => s.people);
-  const today = useStore((s) => s.demoToday);
-  const cap = useStore((s) => s.settings.r5WeeklyCapacity);
-  const projects = useStore((s) => s.projects);
-  const rows = useMemo(() => topLoad({ tasks, people, demoToday: today, projects }), [tasks, people, today, projects]);
-  const scale = Math.max(cap * 1.5, ...rows.map((r) => r.load));
-  return (
-    <section className="card p-4" aria-label="Load per person">
-      <h2 className="text-[15px] font-semibold">Load this week · top 10</h2>
-      <p className="mb-3 text-table text-ink-2">Load points against a capacity of <span className="num">{cap}</span>.</p>
-      <ul className="flex flex-col gap-1.5">
-        {rows.map(({ person, load }) => (
-          <li key={person.id} className="grid grid-cols-[130px_1fr_32px] items-center gap-2 text-table">
-            <span className="truncate">{person.name}</span>
-            <span className="relative h-2.5 rounded-full bg-canvas">
-              <span className={cx('absolute inset-y-0 left-0 rounded-full', load > cap * 1.2 ? 'bg-late' : load > cap ? 'bg-risk' : 'bg-accent')} style={{ width: `${(load / scale) * 100}%` }} />
-              <span aria-hidden className="absolute -top-0.5 h-3.5 w-px bg-ink" style={{ left: `${(cap / scale) * 100}%` }} />
-            </span>
-            <span className="num text-right">{load}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-// ---- Portfolio board ---------------------------------------------------------------------------------------
-
-const COLUMNS = [
-  { id: 'CE', label: 'Concept' }, { id: 'PROTO', label: 'Proto' }, { id: 'DV', label: 'Design validation' },
-  { id: 'PP', label: 'Pilot production' }, { id: 'MP', label: 'Mass production' }, { id: 'OTHER', label: 'Tooling, infra, on hold' },
-] as const;
-const RAG_ORDER = { red: 0, amber: 1, green: 2 } as const;
-
-function PortfolioBoard() {
-  const projects = useStore((s) => s.projects);
-  const tasks = useStore((s) => s.tasks);
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const [team, setTeam] = useState<string>('ALL');
-  const cards = useMemo(() => projects.map((p) => {
-    const open = tasks.filter((t) => t.projectId === p.id && isOpen(t));
-    const forecast = open.reduce((m, t) => (t.forecastDate > m ? t.forecastDate : m), p.nextMilestoneDate ?? '');
-    const waitingOn = requests.find((r) => r.projectId === p.id && isRequestLive(r))?.toId;
-    return { p, forecast, waitingOn, open: open.length };
-  }), [projects, tasks, requests]);
-  const modelTeams = teams.filter((t) => projects.some((p) => p.teamId === t.id));
-  const visible = cards.filter((c) => team === 'ALL' || c.p.teamId === team);
-  const col = (p: Project) => (['CE', 'PROTO', 'DV', 'PP', 'MP'].includes(p.stage) && !p.onHold ? p.stage : 'OTHER');
-  const name = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
-
-  return (
-    <section className="mt-6" aria-label="Portfolio board">
-      <div className="mb-3 flex items-end justify-between">
-        <div>
-          <h2 className="text-[15px] font-semibold">Portfolio by stage</h2>
-          <p className="text-table text-ink-2"><span className="num">{visible.length}</span> projects · next milestone shown as committed → forecast from open tasks</p>
-        </div>
-        <div className="flex gap-1">
-          {[{ id: 'ALL', name: 'All teams' }, ...modelTeams].map((t) => (
-            <button key={t.id} type="button" onClick={() => setTeam(t.id)}
-              className={cx('rounded-full border px-2.5 py-0.5 text-[12px]', team === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink-2 hover:text-ink')}>
-              {t.id === 'ALL' ? t.name : shortTeam(t.name)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="grid grid-cols-6 gap-3">
-        {COLUMNS.map((c) => {
-          const list = visible.filter((x) => col(x.p) === c.id).sort((a, b) => RAG_ORDER[a.p.rag] - RAG_ORDER[b.p.rag]);
-          return (
-            <div key={c.id} className="flex flex-col rounded-card border border-line bg-canvas">
-              <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                <span className="text-[12px] font-semibold">{c.label}</span>
-                <span className="num text-[12px] text-ink-2">{list.length}</span>
-              </div>
-              <div className="relative flex max-h-[560px] flex-col gap-2 overflow-y-auto p-2">
-                {list.length === 0 && <div className="py-6 text-center text-table text-ink-2">No projects</div>}
-                {list.map(({ p, forecast, waitingOn }) => (
-                  <Link key={p.id} to={`/projects/${p.id}`} className={cx('group block rounded-input border bg-surface p-2.5 hover:border-accent', p.rag === 'red' ? 'border-l-[3px] border-line border-l-late' : 'border-line')}>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-2 text-[12px] font-medium leading-4">{p.name}</span>
-                      <RagDot rag={p.rag} className="mt-1" />
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-2">
-                      <span>{name(p.teamId)}</span>
-                      {p.customer && <><span aria-hidden>·</span><span>{p.customer}</span></>}
-                      {c.id === 'OTHER' && <span className="ml-auto font-mono uppercase">{p.onHold ? 'hold' : p.stage.toLowerCase()}</span>}
-                    </div>
-                    {p.nextMilestoneDate && (
-                      <div className="mt-2 border-t border-line pt-1.5">
-                        <div className="truncate text-[11px] text-ink-2">{p.nextMilestone}</div>
-                        <DatePair committed={p.nextMilestoneDate} forecast={forecast} className="text-[11px]" />
-                      </div>
-                    )}
-                    {waitingOn && <WaitingChip to={name(waitingOn)} className="mt-1.5" />}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <Link to="/projects" className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline">All projects <ArrowRight size={12} aria-hidden /></Link>
     </section>
   );
 }
