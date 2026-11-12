@@ -3,7 +3,7 @@
 export type NavKey = 'tower' | 'team' | 'myday' | 'projects' | 'meetings' | 'ledger';
 const LEAD_NAV: NavKey[] = ['myday'];
 export const PERSONAS: readonly { id: string; label: string; home: string; nav: NavKey[] }[] = [
-  { id: 'p-mahender', label: 'R&D head', home: '/tower', nav: ['tower', 'projects', 'ledger'] },
+  { id: 'p-mahender', label: 'R&D head', home: '/tower', nav: ['tower', 'projects', 'meetings', 'ledger'] },
   { id: 'p-satbir-singh', label: 'RAC team leader', home: '/team/rac', nav: ['team', 'myday', 'projects', 'meetings'] },
   { id: 'p-jatin-sharma', label: 'RAC engineer', home: '/my-day', nav: ['myday'] },
   { id: 'p-dhiraj-gupta', label: 'Electronics software lead', home: '/my-day', nav: LEAD_NAV },
