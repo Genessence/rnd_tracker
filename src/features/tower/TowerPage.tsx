@@ -1,11 +1,12 @@
 // #/tower: the head's one screen. KPIs, exceptions inbox, blocker heatmap, load and the portfolio board.
+import * as HoverCard from '@radix-ui/react-hover-card';
 import { AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarPlus, CalendarX, Check, ChevronRight, CornerUpLeft, Gavel, Reply, ShieldCheck, UserPlus } from 'lucide-react';
 import { AddTaskButton, NewProjectButton } from '../project/LeadActions';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, RagDot, WaitingChip } from '../../design';
-import { isOpen } from '../../domain/metrics';
+import { ActionCard, cx, DatePair, KpiTile, RagDot, WaitingChip, type KpiTileProps } from '../../design';
+import { countTasks, isOpen, needsHead, projectsAtRed } from '../../domain/metrics';
 import { headId } from '../../domain/rules';
 import { ASK_LABEL, type Decision, type Exception, type ExceptionAction, type Project, type RuleId } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtLong, fmtShort } from '../../lib/dates';
@@ -34,9 +35,10 @@ export function TowerPage() {
       </div>
       <details className="group mt-8">
         <summary className="flex cursor-pointer list-none items-center gap-2 text-[15px] font-semibold text-ink-2 hover:text-ink">
-          <ChevronRight size={16} className="transition group-open:rotate-90" aria-hidden />Team load and portfolio board
+          <ChevronRight size={16} className="transition group-open:rotate-90" aria-hidden />Full numbers, team load and portfolio board
         </summary>
-        <div className="mt-4 max-w-[640px]"><LoadTop10 /></div>
+        <div className="mt-4"><KpiStrip /></div>
+        <div className="mt-6 max-w-[640px]"><LoadTop10 /></div>
         <PortfolioBoard />
       </details>
     </>
@@ -138,6 +140,74 @@ function RedProjects() {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+// ---- KPI strip with per-team breakdown on hover ------------------------------------------------------------
+
+type KpiKey = 'open' | 'overdue' | 'dueThisWeek' | 'waiting' | 'needsHead' | 'projectsAtRed';
+const KPIS: { key: KpiKey; deck: keyof DeckRow; label: string; tone: KpiTileProps['tone'] }[] = [
+  { key: 'open', deck: 'openItems', label: 'Open items', tone: 'default' },
+  { key: 'overdue', deck: 'overdue', label: 'Overdue', tone: 'late' },
+  { key: 'dueThisWeek', deck: 'dueThisWeek', label: 'Due this week', tone: 'default' },
+  { key: 'waiting', deck: 'waitingOnOthers', label: 'Waiting on others', tone: 'wait' },
+  { key: 'needsHead', deck: 'needsHead', label: 'Needs head', tone: 'accent' },
+  { key: 'projectsAtRed', deck: 'projectsAtRed', label: 'Projects at red', tone: 'late' },
+];
+type DeckRow = { openItems: number; overdue: number; dueThisWeek: number; waitingOnOthers: number; needsHead: number; projectsAtRed: number };
+
+function KpiStrip() {
+  const total = useKpis();
+  const tasks = useStore((s) => s.tasks);
+  const decisions = useStore((s) => s.decisions);
+  const projects = useStore((s) => s.projects);
+  const teams = useStore((s) => s.teams);
+  const deckKpis = useStore((s) => s.deckKpis) as Record<string, DeckRow>;
+  const today = useStore((s) => s.demoToday);
+  const perTeam = useMemo(
+    () => Object.keys(deckKpis).map((teamId) => ({
+      teamId,
+      name: shortTeam(teams.find((t) => t.id === teamId)?.name ?? teamId),
+      k: { ...countTasks(tasks, today, teamId), needsHead: needsHead(tasks, decisions, teamId), projectsAtRed: projectsAtRed(projects, teamId) },
+    })),
+    [deckKpis, teams, tasks, decisions, projects, today],
+  );
+  const deckTotal = (k: keyof DeckRow) => Object.values(deckKpis).reduce((n, r) => n + r[k], 0);
+
+  return (
+    <section aria-label="Headline numbers" className="grid grid-cols-6 gap-3">
+      {KPIS.map(({ key, deck, label, tone }) => (
+        <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
+          <HoverCard.Trigger asChild>
+            <div tabIndex={0} className="outline-none">
+              <KpiTile
+                label={label}
+                value={total[key]}
+                tone={tone}
+                delta={total[key] - deckTotal(deck)}
+                hint={<span>vs 13 Oct deck <span className="num">{deckTotal(deck)}</span></span>}
+                className="w-full"
+              />
+            </div>
+          </HoverCard.Trigger>
+          <HoverCard.Portal>
+            <HoverCard.Content sideOffset={6} className="z-40 w-64 rounded-card border border-line bg-surface p-3 shadow-popover">
+              <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-ink-2">{label} by team</div>
+              <table className="w-full text-table">
+                <tbody>
+                  {perTeam.map((t) => (
+                    <tr key={t.teamId} className="border-t border-line first:border-0">
+                      <td className="py-1"><Link to={`/team/${t.teamId}`} className="hover:text-accent">{t.name}</Link></td>
+                      <td className="num py-1 text-right">{t.k[key]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </HoverCard.Content>
+          </HoverCard.Portal>
+        </HoverCard.Root>
+      ))}
     </section>
   );
 }

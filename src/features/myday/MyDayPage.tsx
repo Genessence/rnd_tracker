@@ -1,10 +1,10 @@
 // #/my-day: an engineer's whole update in three taps. ✓ Done · ↷ Move forecast (reason required) · ⚑ Waiting on…
-// `?phone=1` (Demo menu) renders it inside a 390 px device frame for presenting on a laptop.
-import { Check, CornerUpRight, Flag, Mail, MessageSquarePlus, Plus, Undo2, X } from 'lucide-react';
+// `?phone=1` renders it inside a 390 px device frame for presenting on a laptop.
+import { CalendarCheck, CalendarDays, CalendarX, Check, CornerUpRight, Flag, Gavel, Inbox, Mail, MessageSquarePlus, Plus, Smartphone, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { cx, DatePair, WaitingChip } from '../../design';
+import { ActionCard, cx, DatePair, WaitingChip } from '../../design';
 import { isDueThisWeek, isOverdue } from '../../domain/metrics';
 import { ASK_LABEL, type AskKind, type Task, type WaitingOn } from '../../domain/types';
 import { addDays, daysBetween, fmtDay, fmtLong, fmtShort } from '../../lib/dates';
@@ -17,7 +17,7 @@ import { requestIdOf, unitLabel, waitingLabel } from './labels';
 interface Flash { lines: ReactNode[]; link?: { to: string; label: string }; undo?: () => void }
 
 export function MyDayPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const phone = params.get('phone') === '1';
   const me = useStore((s) => s.people.find((p) => p.id === s.currentPersonId));
   const teams = useStore((s) => s.teams);
@@ -28,8 +28,21 @@ export function MyDayPage() {
       <PageHeader
         title="My Day"
         subtitle={<>{me?.name} · {unitLabel(teams, me?.teamId ?? '')} · <span className="font-mono text-ink">{fmtLong(today)}</span></>}
+        actions={
+          <button
+            type="button"
+            aria-pressed={phone}
+            onClick={() => setParams(phone ? {} : { phone: '1' }, { replace: true })}
+            className={cx(
+              'inline-flex h-8 items-center gap-1.5 rounded-input border px-2.5 text-[12px] font-medium',
+              phone ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink hover:border-accent hover:text-accent',
+            )}
+          >
+            <Smartphone size={14} aria-hidden /> Phone frame {phone ? 'on' : 'off'}
+          </button>
+        }
       />
-      <div className="max-w-[760px]">
+      <div className={cx('grid gap-6', phone ? 'grid-cols-[430px_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_380px]')}>
         {phone ? (
           <div className="mx-auto w-[414px] rounded-[44px] border border-ink bg-ink p-3">
             <div className="relative h-[800px] w-[390px] overflow-hidden rounded-[34px] bg-canvas">
@@ -40,6 +53,7 @@ export function MyDayPage() {
         ) : (
           <div className="relative min-w-0"><MyDayApp phone={false} /></div>
         )}
+        <SidePanel />
       </div>
     </>
   );
@@ -89,6 +103,13 @@ function MyDayApp({ phone }: { phone: boolean }) {
   const routed = useMemo(() => selectExceptions(s).filter((e) => e.routedToId === currentPersonId).sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.since.localeCompare(b.since)),
     [s, currentPersonId]);
   const person = (id: string) => s.people.find((p) => p.id === id)?.name ?? id;
+  const counts = [
+    ...(routed.length ? [{ id: 'input', label: 'Needs your input', sub: 'Decide, approve, accept or push back', n: routed.length, tone: 'accent' as const, icon: Gavel }] : []),
+    ...(incoming.length ? [{ id: 'req', label: 'Requests to your team', sub: `${incoming.filter((r) => r.status === 'OPEN').length} to acknowledge`, n: incoming.length, tone: 'wait' as const, icon: Inbox }] : []),
+    { id: 'overdue', label: 'Overdue', sub: 'Close it or move the date', n: groups[0].items.length, tone: 'late' as const, icon: CalendarX },
+    { id: 'today', label: 'Due today', sub: 'On your plate today', n: groups[1].items.length, tone: 'accent' as const, icon: CalendarCheck },
+    { id: 'week', label: 'This week', sub: 'Coming up', n: groups[2].items.length, tone: 'ok' as const, icon: CalendarDays },
+  ].slice(0, 3);
 
   return (
     <div className={cx('flex flex-col', phone && 'h-full')}>
@@ -102,6 +123,12 @@ function MyDayApp({ phone }: { phone: boolean }) {
         </div>
       )}
       <div className={cx('flex flex-col gap-4', phone ? 'flex-1 overflow-y-auto px-3 pb-24 pt-3' : '')}>
+        <div className={cx('grid grid-cols-3 gap-2')}>
+          {counts.map((g) => (
+            <ActionCard key={g.id} compact={phone} n={g.n} title={g.label} sub={g.sub} icon={g.icon} tone={g.tone}
+              onClick={() => document.getElementById(`mdg-${g.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+          ))}
+        </div>
         <QuickAdd onAdded={(title, date) => setFlash({ lines: [<><b>Added:</b> {title}</>, `Forecast ${fmtShort(date)}. Shows on your team's to-do.`] })} />
         {me?.role !== 'HEAD' && (
           <button type="button" onClick={() => setSheet({ kind: 'ask' })}
@@ -151,7 +178,7 @@ function MyDayApp({ phone }: { phone: boolean }) {
           </section>
         )}
         {mine.length === 0 && incoming.length === 0 && routed.length === 0 && (
-          <div className="card px-4 py-10 text-center text-ink-2">Nothing on your plate. Add a task above when something comes up.</div>
+          <div className="card px-4 py-10 text-center text-ink-2">No open tasks for you. Switch to Jatin Sharma to see an engineer's day.</div>
         )}
         {groups.filter((g) => g.items.length).map((g) => (
           <section key={g.id} id={`mdg-${g.id}`} aria-label={g.label} className="scroll-mt-4">
@@ -531,3 +558,67 @@ function Toast({ phone, flash, onClose }: { phone: boolean; flash: Flash; onClos
   );
 }
 
+// ---- Side panel: what the system did with your taps -------------------------------------------------------
+
+const ACTION_TEXT: Record<string, string> = {
+  TASK_COMPLETE: 'Marked done', TASK_CREATE: 'Added task', TASK_UPDATE: 'Updated task', FORECAST_MOVE: 'Moved forecast',
+  WAITING_ON: 'Flagged waiting on', REQUEST_RAISE: 'Raised request', REQUEST_ACCEPT: 'Accepted commitment',
+};
+
+function SidePanel() {
+  const me = useStore((s) => s.currentPersonId);
+  const log = useStore((s) => s.actionLog);
+  const requests = useStore((s) => s.requests);
+  const tasks = useStore((s) => s.tasks);
+  const teams = useStore((s) => s.teams);
+  const emails = useStore((s) => s.emails);
+  const navigate = useNavigate();
+  // only the engineer's own taps; presenter actions (clock, digest runs) are not theirs
+  const mine = useMemo(() => log.filter((l) => l.byId === me && l.action in ACTION_TEXT).slice(-8).reverse(), [log, me]);
+  const myReqs = useMemo(() => requests.filter((r) => r.raisedById === me).slice(-6).reverse(), [requests, me]);
+  const myMail = emails.filter((e) => e.ccIds?.includes(me) || e.toIds.includes(me)).length;
+  const titleOf = (id: string) => tasks.find((t) => t.id === id)?.title ?? requests.find((r) => r.id === id)?.title ?? id;
+
+  return (
+    <aside className="flex flex-col gap-6">
+      <section className="card">
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="text-[15px] font-semibold">What your taps did</h2>
+          <p className="text-table text-ink-2">Every update is logged and reaches the team page and the tower at once.</p>
+        </div>
+        <ul>
+          {mine.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">Nothing yet today. Tap ✓, ↷ or ⚑ on a task.</li>}
+          {mine.map((l) => (
+            <li key={l.id} className="border-b border-line px-4 py-2 last:border-0">
+              <div className="text-table"><span className="font-medium">{ACTION_TEXT[l.action] ?? l.action.toLowerCase().replace(/_/g, ' ')}</span> · {titleOf(l.entityId)}</div>
+              {l.note && <div className="font-mono text-[11px] text-ink-2">{l.action === 'WAITING_ON' ? (teams.find((t) => t.id === l.note)?.name ?? (l.note === 'HEAD' ? 'R&D head' : l.note)) : l.note}</div>}
+            </li>
+          ))}
+        </ul>
+        <Link to="/outbox" className="flex items-center gap-1.5 border-t border-line px-4 py-2 text-table text-accent hover:underline">
+          <Mail size={13} aria-hidden /> <span className="num">{myMail}</span> emails involving you in the Outbox
+        </Link>
+      </section>
+      <section className="card">
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="text-[15px] font-semibold">Requests you raised</h2>
+          <p className="text-table text-ink-2">Each blocker has an address and a committed date both sides see.</p>
+        </div>
+        <ul>
+          {myReqs.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">No requests raised.</li>}
+          {myReqs.map((r) => (
+            <li key={r.id} className="border-b border-line last:border-0">
+              <button type="button" onClick={() => navigate(`/requests?id=${r.id}`)} className="flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-canvas">
+                <WaitingChip to={unitLabel(teams, r.toId)} />
+                <span className="min-w-0 flex-1 truncate text-table">{r.title}</span>
+                <span className="shrink-0 text-right font-mono text-[11px] text-ink-2">
+                  {r.id}<br />{r.committedDate ? `committed ${fmtShort(r.committedDate)}` : r.status.toLowerCase()}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </aside>
+  );
+}
