@@ -2,7 +2,7 @@
 import clsx from 'clsx';
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react';
 import { daysBetween, fmtShort } from '../lib/dates';
-import type { Rag, StageCode } from '../domain/types';
+import { TRACK_STEPS, type Rag, type StageCode } from '../domain/types';
 
 export { clsx as cx };
 
@@ -13,6 +13,8 @@ const HATCH = { backgroundImage: 'repeating-linear-gradient(135deg, var(--hold) 
 
 export interface StageRailProps {
   stage: StageCode;
+  /** TOOLING / INFRA: which of their three steps (client Q7). */
+  trackStep?: number;
   onHold?: boolean;
   /** sm: thin bar for table rows; md: labelled segments. */
   size?: 'sm' | 'md';
@@ -20,15 +22,17 @@ export interface StageRailProps {
 }
 
 /** CE / Proto / DV / PP / MP with gate diamonds. Done = ink, current = teal, future = outlined, on hold = hatched. */
-export function StageRail({ stage, onHold = false, size = 'md', className }: StageRailProps) {
-  const idx = RAIL.indexOf(stage as (typeof RAIL)[number]);
+export function StageRail({ stage, trackStep = 0, onHold = false, size = 'md', className }: StageRailProps) {
+  const track = stage === 'TOOLING' || stage === 'INFRA' ? TRACK_STEPS[stage] : null;
+  const steps: { key: string; label: string }[] = track ? track.map((t) => ({ key: t, label: t })) : RAIL.map((s) => ({ key: s, label: RAIL_LABEL[s] }));
+  const idx = track ? trackStep : RAIL.indexOf(stage as (typeof RAIL)[number]);
   const held = onHold || stage === 'ON_HOLD';
-  const offRail = idx < 0 && !held ? (stage === 'TOOLING' ? 'Tooling' : stage === 'INFRA' ? 'Infra' : stage) : null;
+  const offRail = track ? (stage === 'TOOLING' ? 'Tooling' : 'Infra') : idx < 0 && !held ? stage : null;
   const sm = size === 'sm';
-  const label = `Stage: ${offRail ?? (idx >= 0 ? RAIL_LABEL[RAIL[idx]] : 'unknown')}${held ? ' (on hold)' : ''}`;
+  const label = `Stage: ${track ? `${offRail} · ${track[idx]}` : offRail ?? (idx >= 0 ? steps[idx].label : 'unknown')}${held ? ' (on hold)' : ''}`;
   return (
     <div className={clsx('flex items-center gap-1', className)} role="img" aria-label={label} title={label}>
-      {RAIL.map((s, i) => {
+      {steps.map(({ key: s, label: stepLabel }, i) => {
         const state = idx < 0 ? (held ? 'hold' : 'future') : i < idx ? 'done' : i === idx ? (held ? 'hold' : 'current') : 'future';
         return (
           <div key={s} className="flex items-center gap-1">
@@ -47,14 +51,14 @@ export function StageRail({ stage, onHold = false, size = 'md', className }: Sta
               style={state === 'hold' ? HATCH : undefined}
               className={clsx(
                 'flex items-center justify-center rounded-[3px] border font-mono uppercase',
-                sm ? 'h-1.5 w-6' : 'h-6 w-12 text-[11px] font-medium tracking-wide',
+                sm ? 'h-1.5 w-6' : clsx('h-6 text-[11px] font-medium tracking-wide', track ? 'w-[72px] normal-case' : 'w-12'),
                 state === 'done' && 'border-ink bg-ink text-surface',
                 state === 'current' && 'border-accent bg-accent text-surface',
                 state === 'future' && 'border-line bg-surface text-ink-2',
                 state === 'hold' && 'border-hold text-ink',
               )}
             >
-              {!sm && RAIL_LABEL[s]}
+              {!sm && stepLabel}
             </span>
           </div>
         );

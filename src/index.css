@@ -28,3 +28,7 @@
 [data-ui='calm'] .ui-action-num { font-size: 22px; line-height: 28px; }
 [data-ui='calm'] .ui-kpi-value { font-size: 22px; line-height: 28px; font-weight: 600; }
 [data-ui='calm'] .shadow-popover { box-shadow: 0 4px 12px rgba(23, 33, 51, 0.14); }
+
+.ui-toast { animation: toast-in 160ms ease-out; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .ui-toast { animation: none; } }

@@ -32,8 +32,8 @@ test('date change inside the milestone: engineer asks, team lead approves, head 
   await page.getByRole('button', { name: /^Send to team lead/ }).click();
   await as('RAC team leader');
   await page.goto('/#/my-day');
-  await page.getByRole('button', { name: /^Approve 20 Oct/ }).click();
-  await page.getByRole('button', { name: /^Approve|Confirm/ }).last().click();
+  await page.getByRole('button', { name: /^Approve 20 Oct/ }).click(); // one click, no note needed
+  await expect(page.getByRole('status').getByText(/Approve 20 Oct/)).toBeVisible();
   await expect(page.getByText('Fixture rework')).toHaveCount(0);
   await as('R&D head');
   await expect(page.getByText('Fixture rework')).toHaveCount(0);

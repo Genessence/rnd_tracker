@@ -4,7 +4,7 @@ import amberLogo from './amber-logo.png';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Bell, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, Mail, RotateCcw, Scale,
-  Settings2, Smartphone, Sun, Users,
+  Ban, Settings2, Smartphone, Sun, Users, X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
@@ -12,6 +12,8 @@ import { button, cx, SimulatedTag } from '../design';
 import { fmtLong } from '../lib/dates';
 import { advanceDays, run0830, setDate } from '../sim/clock';
 import { useStore } from '../store/store';
+import { canSeeLedger } from '../domain/access';
+import { dismiss, useToast } from '../store/toast';
 import { DemoScriptPanel } from './DemoScript';
 import { initials, PERSONAS } from './personas';
 
@@ -31,6 +33,24 @@ export function Shell() {
           </div>
         </main>
       </div>
+      <Toasts />
+    </div>
+  );
+}
+
+/** Live feedback for every action: bottom-right, auto-dismissed, optional Undo. */
+function Toasts() {
+  const toasts = useToast((s) => s.toasts);
+  return (
+    <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-5 right-5 z-[60] flex w-80 flex-col gap-2">
+      {toasts.map((t) => (
+        <div key={t.id} className={cx('ui-toast pointer-events-auto flex items-start gap-2 rounded-card px-3 py-2.5 text-[13px] text-surface shadow-popover', t.tone === 'warn' ? 'bg-late' : 'bg-ink')}>
+          {t.tone === 'warn' ? <Ban size={15} className="mt-0.5 shrink-0" aria-hidden /> : <Check size={15} className="mt-0.5 shrink-0 text-ok-soft" aria-hidden />}
+          <span className="flex-1">{t.text}</span>
+          {t.undo && <button type="button" className="font-semibold underline" onClick={() => { t.undo!(); dismiss(t.id); }}>Undo</button>}
+          <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="opacity-70 hover:opacity-100"><X size={14} /></button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -299,13 +319,14 @@ function Rail() {
     const me = s.people.find((p) => p.id === s.currentPersonId);
     return me && s.teams.some((t) => t.id === me.teamId && t.kind === 'model') ? me.teamId : 'rac';
   });
+  const ledger = useStore((s) => canSeeLedger(s, s.currentPersonId));
   const items: { to: string; label: string; short?: string; icon: ReactNode }[] = [
     { to: '/tower', label: 'Control Tower', short: 'Tower', icon: <LayoutDashboard size={18} /> },
     { to: `/team/${teamId}`, label: 'Team', icon: <Users size={18} /> },
     { to: '/my-day', label: 'My Day', icon: <ClipboardList size={18} /> },
     { to: '/projects', label: 'Projects', icon: <FolderKanban size={18} /> },
     { to: '/meetings', label: 'Meetings', icon: <CalendarDays size={18} /> },
-    { to: '/ledger', label: 'Delay ledger', short: 'Ledger', icon: <Scale size={18} /> },
+    ...(ledger ? [{ to: '/ledger', label: 'Delay ledger', short: 'Ledger', icon: <Scale size={18} /> }] : []),
     { to: '/outbox', label: 'Outbox', icon: <Mail size={18} /> },
   ];
   const calm = useStore((s) => s.uiMode === 'calm');

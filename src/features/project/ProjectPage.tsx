@@ -1,14 +1,17 @@
 // #/projects/:id: header (StageRail, customer, milestone, owner) + tabs Plan / Requests / Meetings & MOM.
+import * as Popover from '@radix-ui/react-popover';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronRight, ExternalLink, FileText } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { button, cx, DatePair, Lozenge, RagDot, StageRail, WaitingChip } from '../../design';
+import { button, cx, DatePair, Lozenge, RAG_LABEL, RagDot, StageRail, WaitingChip } from '../../design';
+import { canEditProject, canSeeProject } from '../../domain/access';
+import { toast } from '../../store/toast';
 import { template } from '../../domain/seed';
-import { gateChecklist, nextStage, readiness } from '../../domain/gate';
+import { canSkip, gateChecklist, isTrack, nextStage, readiness, stageLabel } from '../../domain/gate';
 import { daysLostByReason } from '../../domain/ledger';
-import type { PlanActivity, Project, StageCode, TaskStatus } from '../../domain/types';
+import type { PlanActivity, Project, Rag, StageCode, TaskStatus } from '../../domain/types';
 import { fmtDay, fmtShort, workingDaysBetween } from '../../lib/dates';
 import { isRequestLive, shortTeam } from '../../store/selectors';
 import { useStore } from '../../store/store';
@@ -24,10 +27,11 @@ export function ProjectPage() {
   const teams = useStore((s) => s.teams);
   const people = useStore((s) => s.people);
   const meetings = useStore((s) => s.meetings);
-  if (!project) {
+  const visible = useStore((s) => !project || canSeeProject(s, s.currentPersonId, project));
+  if (!project || !visible) {
     return (
       <>
-        <PageHeader title="Project not found" />
+        <PageHeader title={project ? 'Not on this project' : 'Project not found'} />
         <Link to="/projects" className="text-accent hover:underline">Back to projects</Link>
       </>
     );
@@ -44,7 +48,7 @@ export function ProjectPage() {
       <Link to="/projects" className="mb-2 inline-flex items-center gap-1 text-[12px] text-ink-2 hover:text-accent"><ArrowLeft size={13} /> Projects</Link>
       <PageHeader
         title={project.name}
-        subtitle={<span className="flex items-center gap-2">{teamName} <RagDot rag={project.rag} showLabel /></span>}
+        subtitle={<span className="flex items-center gap-2">{teamName} <RagControl project={project} />{project.stopped && <Lozenge tone="late">Stopped</Lozenge>}</span>}
         actions={<LeadHeaderActions project={project} />}
       />
       {started && project.plan && (
@@ -55,7 +59,7 @@ export function ProjectPage() {
         </div>
       )}
       <section className="card mb-5 grid grid-cols-[auto_1fr_1fr_1fr] items-center gap-6 px-5 py-4">
-        <StageRail stage={project.stage} onHold={project.onHold} />
+        <StageRail stage={project.stage} trackStep={project.trackStep} onHold={project.onHold} />
         <Meta label="Customer">{project.customer ?? '–'}</Meta>
         <Meta label="Next milestone">
           {project.nextMilestone ?? '–'}
@@ -68,7 +72,7 @@ export function ProjectPage() {
 
       <Tabs.Root value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <Tabs.List className="mb-4 flex gap-1 border-b border-line">
-          {[['plan', 'Plan', null], ['gate', `${STAGE_NAME[project.stage] ?? project.stage} gate`, project.plan ? `${gate.done}/${gate.total}` : null], ['meetings', 'Meetings & MOM', mtgCount]].map(([v, label, n]) => (
+          {[['plan', 'Plan', null], ['gate', `${stageLabel(project)} gate`, project.plan ? `${gate.done}/${gate.total}` : null], ['meetings', 'Meetings & MOM', mtgCount]].map(([v, label, n]) => (
             <Tabs.Trigger
               key={v as string}
               value={v as string}
@@ -119,6 +123,51 @@ function ScheduleButton({ projectId, stage }: { projectId: string; stage: StageC
 }
 
 // ---- Plan: stages > sub-stages > activities ---------------------------------------------------------------------
+
+/** Status colour; the project's lead asks the head to override it (Q11), or returns it to automatic. */
+function RagControl({ project: p }: { project: Project }) {
+  const canEdit = useStore((s) => canEditProject(s, s.currentPersonId, p));
+  const pending = useStore((s) => s.decisions.find((d) => d.kind === 'APPROVAL' && d.projectId === p.id && d.rag && d.status === 'PENDING'));
+  const ask = useStore((s) => s.requestRagOverride);
+  const clear = useStore((s) => s.clearRagOverride);
+  const [rag, setRag] = useState<Rag>(p.rag);
+  const [note, setNote] = useState('');
+  const dot = <RagDot rag={p.rag} showLabel />;
+  if (!canEdit) return <>{dot}{p.ragOverride && <span className="text-table text-ink-2">(override)</span>}</>;
+  if (pending) return <>{dot}<Lozenge tone="risk">{RAG_LABEL[pending.rag!]} asked</Lozenge></>;
+  if (p.ragOverride) return (
+    <>{dot}<button type="button" className="text-table text-accent hover:underline" title={p.ragOverride.note}
+      onClick={() => { clear(p.id); toast('Status back to automatic'); }}>Override · back to automatic</button></>
+  );
+  return (
+    <Popover.Root>
+      <Popover.Trigger className="rounded-input px-1 hover:bg-canvas" aria-label="Change status">{dot}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={6} className="z-50 w-72 rounded-card border border-line bg-surface p-3 shadow-popover">
+          <form className="flex flex-col gap-2" onSubmit={(e) => {
+            e.preventDefault();
+            const r = ask(p.id, rag, note.trim());
+            if (r) { toast(r === 'applied' ? `Status set to ${RAG_LABEL[rag]}` : `Sent to R&D head: ${RAG_LABEL[rag]}`); setNote(''); }
+          }}>
+            <div className="flex gap-1.5">
+              {(['green', 'amber', 'red'] as const).map((r) => (
+                <button key={r} type="button" aria-pressed={rag === r} onClick={() => setRag(r)}
+                  className={cx('flex flex-1 items-center justify-center gap-1.5 rounded-input border py-1.5 text-[12px]', rag === r ? 'border-accent bg-accent-soft' : 'border-line')}>
+                  <RagDot rag={r} />{RAG_LABEL[r]}
+                </button>
+              ))}
+            </div>
+            <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason (required)"
+              className="h-8 rounded-input border border-line px-2 text-[13px] outline-none focus:border-accent" />
+            <Popover.Close asChild>
+              <button type="submit" disabled={!note.trim() || rag === p.rag} className={button('primary', 'justify-center')}>Override</button>
+            </Popover.Close>
+          </form>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 function LeadHeaderActions({ project }: { project: Project }) {
   const lead = useLeadTeam(project.teamId);
@@ -329,12 +378,13 @@ const STAGE_NAME: Record<string, string> = { CE: 'CE', PROTO: 'Proto', DV: 'DV',
 function GatePanel({ project: p }: { project: Project }) {
   const s = useStore();
   const g = gateChecklist(p);
-  const me = s.people.find((x) => x.id === s.currentPersonId);
-  const canAct = me?.role === 'HEAD' || s.teams.find((t) => t.id === p.teamId)?.leaderId === me?.id;
+  const canAct = canEditProject(s, s.currentPersonId, p) && !p.stopped;
+  const [skip, setSkip] = useState(false);
   const history = s.decisions.filter((d) => d.kind === 'GATE' && d.projectId === p.id);
   const pending = history.find((d) => d.status === 'PENDING');
   const name = (id?: string) => s.people.find((x) => x.id === id)?.name ?? 'Unassigned';
-  const stage = STAGE_NAME[p.stage] ?? p.stage;
+  const stage = stageLabel(p);
+  const waitingFor = pending?.approverId ? name(pending.approverId) : 'R&D head';
   const next = nextStage(p.stage);
   const closed = p.nextMilestone === 'Project closed';
   // Lessons learned: pre-filled with this stage's top delay reasons from the ledger.
@@ -346,6 +396,15 @@ function GatePanel({ project: p }: { project: Project }) {
   const [edited, setLessons] = useState<string | null>(null);
   const lessons = edited ?? (top ? `Top delays:\n${top}\nWhat we change next stage: ` : 'What we change next stage: ');
 
+  if (!p.plan && isTrack(p.stage)) return (
+    <section className="card max-w-xl px-5 py-4">
+      <h3 className="text-[14px] font-semibold">{stage} gate</h3>
+      {p.stopped ? <p className="mt-1 text-table text-late">Stopped.</p>
+        : closed ? <p className="mt-1 text-table text-ok">Closed.</p>
+        : pending ? <p className="mt-1 text-table">Waiting for {waitingFor} since <span className="num">{fmtShort(pending.raisedOn)}</span>.</p>
+        : canAct && <button type="button" className={button('primary', 'mt-3')} onClick={() => s.requestGate(p.id) && toast(`Gate review asked: ${stage}`)}>Request gate review</button>}
+    </section>
+  );
   if (!p.plan) return (
     <section className="card px-6 py-10 text-center">
       <p className="text-[15px] font-semibold">No stage-gate plan on this project yet</p>
@@ -388,7 +447,8 @@ function GatePanel({ project: p }: { project: Project }) {
           <h3 className="text-[14px] font-semibold">Gate review</h3>
           {closed ? <p className="mt-1 text-table text-ok">MP gate passed. Project closed.</p>
             : p.onHold ? <p className="mt-1 text-table text-late">On hold after the last gate review. A new review can be asked once the issues are fixed.</p>
-            : pending ? <p className="mt-1 text-table">Waiting for the R&amp;D head's decision since <span className="num">{fmtShort(pending.raisedOn)}</span>: Go, Conditional go or Hold.</p>
+            : p.stopped ? <p className="mt-1 text-table text-late">Stopped by the R&amp;D head.</p>
+            : pending ? <p className="mt-1 text-table">Waiting for {waitingFor} since <span className="num">{fmtShort(pending.raisedOn)}</span>.{pending.coApprovedBy && <> Approved by {name(pending.coApprovedBy)}.</>}</p>
             : g.ready ? <p className="mt-1 text-table">All {stage} deliverables are done. Ask the R&amp;D head for a Go to {next ? STAGE_NAME[next] : 'close the project'}.</p>
             : <p className="mt-1 text-table text-ink-2">{g.total - g.done} deliverable{g.total - g.done === 1 ? '' : 's'} still open. The review unlocks when all are done.</p>}
           {canAct && !closed && !pending && g.ready && (
@@ -398,9 +458,15 @@ function GatePanel({ project: p }: { project: Project }) {
                 className="w-full rounded-input border border-line px-2.5 py-2 font-mono text-[11px] leading-4 outline-none focus:border-accent" />
             </label>
           )}
+          {canAct && !closed && !pending && g.ready && canSkip(p) && (
+            <label className="mt-2 flex items-center gap-2 text-table">
+              <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} className="accent-[var(--accent)]" />
+              Skip {STAGE_NAME[next ?? ''] ?? next} (R&amp;D head approves)
+            </label>
+          )}
           {canAct && !closed && !pending && (
             <button type="button" disabled={!g.ready} className={cx('mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-input text-[13px] font-medium', 'bg-accent text-surface disabled:opacity-40')}
-              onClick={() => s.requestGate(p.id, lessons.replace(/\nWhat we change next stage: $/, ''))}>
+              onClick={() => s.requestGate(p.id, lessons.replace(/\nWhat we change next stage: $/, ''), { skip }) && toast(`Gate review asked: ${stage}`)}>
               {p.onHold ? 'Fixed: ask for review again' : 'Request gate review'}
             </button>
           )}

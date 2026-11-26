@@ -1,18 +1,20 @@
 // #/tower: the head's one screen. KPIs, exceptions inbox, blocker heatmap, load and the portfolio board.
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as HoverCard from '@radix-ui/react-hover-card';
-import { AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarPlus, CalendarX, Check, ChevronRight, CornerUpLeft, Gavel, Reply, ShieldCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarPlus, CalendarX, Check, ChevronRight, CornerUpLeft, Download, FileSpreadsheet, Gavel, Presentation, Reply, ShieldCheck, UserPlus } from 'lucide-react';
 import { AddTaskButton, NewProjectButton } from '../project/LeadActions';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, KpiTile, RagDot, WaitingChip, type KpiTileProps } from '../../design';
-import { countTasks, isOpen, needsHead, projectsAtRed } from '../../domain/metrics';
+import { ActionCard, button, cx, DatePair, KpiTile, Panel, RagDot, WaitingChip, type KpiTileProps } from '../../design';
+import { countTasks, dateChangesByProject, isOpen, momActions, needsHead, projectsAtRed, reviewsDue, topBlockers } from '../../domain/metrics';
 import { headId } from '../../domain/rules';
 import { ASK_LABEL, type Decision, type Exception, type ExceptionAction, type Project, type RuleId } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtLong, fmtShort } from '../../lib/dates';
 import { scheduleMeeting } from '../../sim/teams';
 import { AGE_BUCKETS, blockerHeatmap, isRequestLive, shortTeam, topLoad, useExceptions, useKpis } from '../../store/selectors';
 import { useStore } from '../../store/store';
+import { toast } from '../../store/toast';
 
 export function TowerPage() {
   const today = useStore((s) => s.demoToday);
@@ -23,7 +25,7 @@ export function TowerPage() {
       <PageHeader
         title="Control Tower"
         subtitle={<>As of <span className="font-mono text-ink">{fmtLong(today)}</span>. What needs you, and what is going wrong.</>}
-        actions={<><AddTaskButton /><NewProjectButton /></>}
+        actions={<><ExportMenu /><AddTaskButton /><NewProjectButton /></>}
       />
       <ActionCards onPick={pick} />
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)_420px] gap-6">
@@ -33,6 +35,7 @@ export function TowerPage() {
           <BlockerHeatmap />
         </div>
       </div>
+      <ReviewWatch />
       <details className="group mt-8">
         <summary className="flex cursor-pointer list-none items-center gap-2 text-[15px] font-semibold text-ink-2 hover:text-ink">
           <ChevronRight size={16} className="transition group-open:rotate-90" aria-hidden />Full numbers, team load and portfolio board
@@ -42,6 +45,80 @@ export function TowerPage() {
         <PortfolioBoard />
       </details>
     </>
+  );
+}
+
+function ExportMenu() {
+  const item = 'flex cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-accent-soft';
+  const run = async (kind: 'xlsx' | 'pptx') => {
+    const { exportExcel, exportPowerPoint } = await import('../export/weeklyExport');
+    const s = useStore.getState();
+    if (kind === 'xlsx') exportExcel(s); else await exportPowerPoint(s);
+    toast(kind === 'xlsx' ? 'Excel file downloaded' : 'PowerPoint downloaded');
+  };
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger className={button()}><Download size={14} aria-hidden /> Export</DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={6} className="z-50 w-56 rounded-card border border-line bg-surface p-1 shadow-popover">
+          <DropdownMenu.Item className={item} onSelect={() => run('xlsx')}><FileSpreadsheet size={14} aria-hidden /> Weekly review · Excel</DropdownMenu.Item>
+          <DropdownMenu.Item className={item} onSelect={() => run('pptx')}><Presentation size={14} aria-hidden /> Weekly review · PowerPoint</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+// ---- Weekly review watch (client Q3): reviews due, MOM actions, date changes, top blockers --------------------
+
+function ReviewWatch() {
+  const s = useStore();
+  const name = (pid: string) => s.projects.find((p) => p.id === pid)?.name ?? pid;
+  const team = (id: string) => shortTeam(s.teams.find((t) => t.id === id)?.name ?? id);
+  const reviews = useMemo(() => reviewsDue(s.projects, s.demoToday), [s.projects, s.demoToday]);
+  const mom = useMemo(() => momActions(s.moms, s.tasks, s.demoToday), [s.moms, s.tasks, s.demoToday]);
+  const changes = useMemo(() => dateChangesByProject(s.dateChanges, s.tasks, s.requests).slice(0, 5), [s.dateChanges, s.tasks, s.requests]);
+  const blockers = useMemo(() => topBlockers(s.requests, s.demoToday), [s.requests, s.demoToday]);
+  const row = 'flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-table last:border-0 hover:bg-canvas';
+  const empty = <p className="px-4 py-3 text-table text-ink-2">None</p>;
+  const count = (n: number) => <span className="num text-[13px] text-ink-2">{n}</span>;
+  return (
+    <div className="mt-6 grid grid-cols-4 gap-4">
+      <Panel title="Reviews in 15–30 days" actions={count(reviews.length)}>
+        {reviews.slice(0, 5).map((p) => (
+          <Link key={p.id} to={`/projects/${p.id}`} className={row}>
+            <span className="min-w-0 truncate">{p.name}<span className="block truncate text-[11px] text-ink-2">{p.nextMilestone}</span></span>
+            <span className="num shrink-0">{fmtShort(p.nextMilestoneDate!)}</span>
+          </Link>
+        ))}
+        {!reviews.length && empty}
+      </Panel>
+      <Panel title="MOM actions" actions={<span className="num text-[13px]"><span className="text-late">{mom.overdue.length}</span> / {mom.open.length}</span>}>
+        {mom.overdue.slice(0, 5).map((t) => (
+          <Link key={t.id} to={t.projectId ? `/projects/${t.projectId}` : `/team/${t.teamId}`} className={row}>
+            <span className="min-w-0 truncate">{t.title}</span><span className="num shrink-0 text-late">{fmtShort(t.forecastDate)}</span>
+          </Link>
+        ))}
+        {!mom.overdue.length && (mom.open.length ? <p className="px-4 py-3 text-table text-ok">{mom.open.length} open, none overdue</p> : empty)}
+      </Panel>
+      <Panel title="Date changes by project">
+        {changes.map((c) => (
+          <Link key={c.projectId} to={`/projects/${c.projectId}`} className={row}>
+            <span className="min-w-0 truncate">{name(c.projectId)}</span><span className="num shrink-0">{c.n}</span>
+          </Link>
+        ))}
+        {!changes.length && empty}
+      </Panel>
+      <Panel title="Top blockers">
+        {blockers.map(({ r, age }) => (
+          <Link key={r.id} to={`/requests?id=${r.id}`} className={row}>
+            <span className="min-w-0 truncate">{r.title}<span className="block truncate text-[11px] text-wait">⟶ {team(r.toId)}</span></span>
+            <span className={cx('num shrink-0', age > 14 && 'text-late')}>{age}d</span>
+          </Link>
+        ))}
+        {!blockers.length && empty}
+      </Panel>
+    </div>
   );
 }
 
@@ -293,6 +370,7 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
   const submit = () => {
     if (!mode || (needsNote && !note.trim()) || (mode === 'REASSIGN' && !who)) return;
     if (!decide(ex, mode, note.trim(), mode === 'REASSIGN' ? { ownerId: who } : cond ? { conditional: true } : undefined)) return;
+    toast(`${mode === 'PUSH_BACK' ? rejectLabel : mode === 'RECYCLE' ? 'Recycle' : mode === 'STOP' ? 'Stopped' : cond ? 'Conditional go' : primary.label}: ${d?.title ?? ex.title}`);
     if (mode === 'REASSIGN' && meet) {
       scheduleMeeting({ title: `${d?.title ?? ex.title}: discussion`, attendeeIds: [...new Set([who, d?.raisedById].filter((x): x is string => !!x))],
         projectId: linkedProject, date: meetDate, time: meetTime, durationMin: 30, weekly: false });
@@ -345,7 +423,15 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
     : { action: 'DECIDE', label: 'Decide', icon: <Check size={13} aria-hidden /> };
   const rejectLabel = dispute ? 'Keep booking' : gate ? 'Hold' : k === 'APPROVAL' || k === 'DATE_EXTENSION' ? 'Reject' : 'Push back';
   const badge = dispute ? 'Dispute' : d ? ASK_LABEL[d.kind] : RULE_LABEL[ex.ruleId];
-  const needsNote = mode === 'PUSH_BACK' || (mode === 'DECIDE' && (k === 'INPUT' || cond));
+  const needsNote = mode === 'PUSH_BACK' || mode === 'RECYCLE' || mode === 'STOP' || (mode === 'DECIDE' && (k === 'INPUT' || cond));
+  const coStep = gate && !!d?.approverId; // TL / DQA approving before the head
+  const isHead = useStore((s) => s.people.find((p) => p.id === s.currentPersonId)?.role === 'HEAD');
+  /** One click when no note is needed; otherwise open the note row. */
+  const act = (m: ExceptionAction, conditional = false) => {
+    const noteRequired = m === 'PUSH_BACK' || m === 'RECYCLE' || m === 'STOP' || m === 'REASSIGN' || conditional || (m === 'DECIDE' && k === 'INPUT');
+    if (noteRequired) { setCond(conditional); setMode(m); return; }
+    if (decide(ex, m, '')) toast(`${coStep ? 'Approved' : primary.label}: ${d?.title ?? ex.title}`);
+  };
 
   return (
     <li className={cx('border-b border-line px-4 py-3 last:border-0', mode && 'bg-accent-soft/40')}>
@@ -382,20 +468,26 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
         </div>
         {!mode && (
           <div className={cx('flex shrink-0 gap-1.5', compact && '[&>button]:h-9 [&>button]:flex-1 [&>button]:justify-center')}>
-            {gate && (
-              <button type="button" onClick={() => { setCond(true); setMode('DECIDE'); }} className="inline-flex h-7 items-center gap-1 rounded-input border border-accent bg-surface px-2.5 text-[12px] font-medium text-accent hover:bg-accent-soft">
+            {gate && !coStep && (
+              <button type="button" onClick={() => act('DECIDE', true)} className="inline-flex h-7 items-center gap-1 rounded-input border border-accent bg-surface px-2.5 text-[12px] font-medium text-accent hover:bg-accent-soft">
                 Conditional go
               </button>
             )}
-            <button type="button" onClick={() => { setCond(false); setMode(primary.action); }} className="inline-flex h-7 items-center gap-1 rounded-input bg-accent px-2.5 text-[12px] font-medium text-surface hover:brightness-110">
-              {primary.icon}{primary.label}
+            <button type="button" onClick={() => act(primary.action)} className="inline-flex h-7 items-center gap-1 rounded-input bg-accent px-2.5 text-[12px] font-medium text-surface hover:brightness-110">
+              {primary.icon}{coStep ? 'Approve' : primary.label}
             </button>
             {d && !involve && d.status === 'PENDING' && (
               <button type="button" onClick={() => setMode('REASSIGN')} title="Bring someone in" className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
                 <UserPlus size={13} aria-hidden />{compact ? 'Bring in' : ''}
               </button>
             )}
-            <button type="button" onClick={() => setMode('PUSH_BACK')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
+            {gate && !coStep && (
+              <button type="button" onClick={() => act('RECYCLE')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">Recycle</button>
+            )}
+            {gate && !coStep && isHead && (
+              <button type="button" onClick={() => act('STOP')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium text-late hover:border-late">Stop</button>
+            )}
+            <button type="button" onClick={() => act('PUSH_BACK')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
               <CornerUpLeft size={13} aria-hidden />{rejectLabel}
             </button>
           </div>
@@ -414,11 +506,11 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
             autoFocus={mode !== 'REASSIGN'}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={cond ? 'Conditions to close (required): becomes a task for the project owner' : mode === 'PUSH_BACK' && gate ? 'What must be fixed before the next review? (required)' : mode === 'PUSH_BACK' ? `Why? (required)` : needsNote ? 'Your reply (required)' : mode === 'REASSIGN' ? 'What should they do? (optional)' : 'One-line note (optional)'}
+            placeholder={cond ? 'Conditions to close (required): becomes a task for the project owner' : mode === 'RECYCLE' ? 'What must be reworked? (required)' : mode === 'STOP' ? 'Why stop the project? (required)' : mode === 'PUSH_BACK' && gate ? 'What must be fixed before the next review? (required)' : mode === 'PUSH_BACK' ? `Why? (required)` : needsNote ? 'Your reply (required)' : mode === 'REASSIGN' ? 'What should they do? (optional)' : 'One-line note (optional)'}
             className="h-8 flex-1 rounded-input border border-line bg-surface px-2.5 text-[13px] outline-none focus:border-accent"
           />
           <button type="submit" disabled={(needsNote && !note.trim()) || (mode === 'REASSIGN' && !who)} className="h-8 rounded-input bg-accent px-3 text-[12px] font-medium text-surface disabled:opacity-40">
-            {cond ? 'Conditional go' : mode === 'PUSH_BACK' ? rejectLabel : mode === 'REASSIGN' ? (meet ? 'Bring in & invite' : 'Bring in') : primary.label}
+            {cond ? 'Conditional go' : mode === 'PUSH_BACK' ? rejectLabel : mode === 'RECYCLE' ? 'Recycle' : mode === 'STOP' ? 'Stop project' : mode === 'REASSIGN' ? (meet ? 'Bring in & invite' : 'Bring in') : primary.label}
           </button>
           <button type="button" onClick={() => { setMode(null); setNote(''); setCond(false); }} className="h-8 rounded-input px-2 text-[12px] text-ink-2 hover:text-ink">Cancel</button>
           {mode === 'REASSIGN' && (
@@ -530,22 +622,20 @@ function ProjectRollup({ projectId, items, row }: { projectId: string; items: Ex
 
 // ---- Department blocker heatmap ----------------------------------------------------------------------------
 
-function BlockerHeatmap() {
+/** Open requests by receiving team and age; `teamId` limits it to what that team raised (team page, Q4). */
+export function BlockerHeatmap({ teamId }: { teamId?: string }) {
   const navigate = useNavigate();
   const requests = useStore((s) => s.requests);
   const teams = useStore((s) => s.teams);
   const today = useStore((s) => s.demoToday);
-  const rows = useMemo(() => blockerHeatmap(requests, today), [requests, today]);
+  const rows = useMemo(() => blockerHeatmap(requests, today, teamId), [requests, today, teamId]);
   const max = Math.max(1, ...rows.flatMap((r) => r.cells));
   const name = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
   const top = rows[0];
 
   return (
     <section className="card p-4" aria-label="Department blocker heatmap">
-      <h2 className="text-[15px] font-semibold">Who is holding work</h2>
-      <p className="mb-3 text-table text-ink-2">
-        Open requests by receiving team, by age.{top && <> <span className="font-medium text-wait">{name(top.toId)}</span> holds the most: <span className="num text-ink">{top.total}</span>.</>}
-      </p>
+      <h2 className="mb-3 text-[15px] font-semibold">Who is holding work{top && <span className="ml-2 text-table font-normal text-ink-2">most: <span className="font-medium text-wait">{name(top.toId)}</span></span>}</h2>
       <table className="w-full table-fixed text-table">
         <thead>
           <tr className="text-[11px] text-ink-2">
@@ -592,8 +682,7 @@ function LoadTop10() {
   const scale = Math.max(cap * 1.5, ...rows.map((r) => r.load));
   return (
     <section className="card p-4" aria-label="Load per person">
-      <h2 className="text-[15px] font-semibold">Load this week · top 10</h2>
-      <p className="mb-3 text-table text-ink-2">Load points against a capacity of <span className="num">{cap}</span>.</p>
+      <h2 className="mb-3 text-[15px] font-semibold">Load this week · top 10 <span className="num text-table font-normal text-ink-2">cap {cap}</span></h2>
       <ul className="flex flex-col gap-1.5">
         {rows.map(({ person, load }) => (
           <li key={person.id} className="grid grid-cols-[130px_1fr_32px] items-center gap-2 text-table">
@@ -618,12 +707,14 @@ const COLUMNS = [
 ] as const;
 const RAG_ORDER = { red: 0, amber: 1, green: 2 } as const;
 
-function PortfolioBoard() {
+/** Projects by stage; `teamId` fixes it to one team (team page, Q4). */
+export function PortfolioBoard({ teamId }: { teamId?: string }) {
   const projects = useStore((s) => s.projects);
   const tasks = useStore((s) => s.tasks);
   const requests = useStore((s) => s.requests);
   const teams = useStore((s) => s.teams);
-  const [team, setTeam] = useState<string>('ALL');
+  const [picked, setTeam] = useState<string>('ALL');
+  const team = teamId ?? picked;
   const cards = useMemo(() => projects.map((p) => {
     const open = tasks.filter((t) => t.projectId === p.id && isOpen(t));
     const forecast = open.reduce((m, t) => (t.forecastDate > m ? t.forecastDate : m), p.nextMilestoneDate ?? '');
@@ -638,11 +729,8 @@ function PortfolioBoard() {
   return (
     <section className="mt-6" aria-label="Portfolio board">
       <div className="mb-3 flex items-end justify-between">
-        <div>
-          <h2 className="text-[15px] font-semibold">Portfolio by stage</h2>
-          <p className="text-table text-ink-2"><span className="num">{visible.length}</span> projects · next milestone shown as committed → forecast from open tasks</p>
-        </div>
-        <div className="flex gap-1">
+        <h2 className="text-[15px] font-semibold">Portfolio by stage <span className="num text-table font-normal text-ink-2">{visible.length}</span></h2>
+        <div className={cx('flex gap-1', teamId && 'hidden')}>
           {[{ id: 'ALL', name: 'All teams' }, ...modelTeams].map((t) => (
             <button key={t.id} type="button" onClick={() => setTeam(t.id)}
               className={cx('rounded-full border px-2.5 py-0.5 text-[12px]', team === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink-2 hover:text-ink')}>

@@ -3,7 +3,9 @@ import { ArrowRight, Ban, CalendarX, Gavel, Hourglass, UserX } from 'lucide-reac
 import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, RagDot, StageRail, WaitingChip } from '../../design';
+import { ActionCard, cx, DatePair, Panel, RagDot, StageRail, WaitingChip } from '../../design';
+import { daysLostByDepartment } from '../../domain/ledger';
+import { BlockerHeatmap, PortfolioBoard } from '../tower/TowerPage';
 import { isDueThisWeek, isOpen, isOverdue, isWaitingOnHead, personLoad } from '../../domain/metrics';
 import type { Task } from '../../domain/types';
 import { daysBetween, fmtLong, fmtShort, weekStart } from '../../lib/dates';
@@ -65,9 +67,40 @@ export function TeamPage() {
           <TeamLoad teamId={teamId} />
           <WaitingOnOthers teamId={teamId} />
           <GoesToHead teamId={teamId} />
+          <BlockerHeatmap teamId={teamId} />
+          <TeamLedger teamId={teamId} />
         </div>
       </div>
+      <PortfolioBoard teamId={teamId} />
     </>
+  );
+}
+
+// ---- Delay ledger for this team (Q4): days lost on its work, by the department they are booked to --------------
+
+function TeamLedger({ teamId }: { teamId: string }) {
+  const s = useStore();
+  const buckets = useMemo(() => {
+    const ours = s.dateChanges.filter((c) => c.field === 'forecast' && (
+      c.entity === 'task' ? s.tasks.find((t) => t.id === c.entityId)?.teamId === teamId
+        : c.entity === 'activity' ? s.projects.find((p) => p.id === c.entityId.split(':')[0])?.teamId === teamId
+        : s.requests.find((r) => r.id === c.entityId)?.fromTeamId === teamId));
+    return daysLostByDepartment(ours).slice(0, 6);
+  }, [s.dateChanges, s.tasks, s.projects, s.requests, teamId]);
+  const max = Math.max(1, ...buckets.map((b) => b.days));
+  return (
+    <Panel title="Days lost, by department" actions={<Link to="/ledger" className="text-table text-accent hover:underline">Ledger</Link>}>
+      <ul className="flex flex-col gap-1.5 px-4 py-3">
+        {buckets.map((b) => (
+          <li key={b.key} className="grid grid-cols-[120px_1fr_36px] items-center gap-2 text-table">
+            <span className="truncate">{b.key ? unitLabel(s.teams, b.key) : 'Unbooked'}</span>
+            <span className="h-2.5 rounded-full bg-canvas"><span className="block h-full rounded-full bg-late" style={{ width: `${(b.days / max) * 100}%` }} /></span>
+            <span className="num text-right">{b.days}d</span>
+          </li>
+        ))}
+        {!buckets.length && <li className="text-table text-ink-2">None</li>}
+      </ul>
+    </Panel>
   );
 }
 
@@ -133,7 +166,7 @@ function ProjectTable({ teamId }: { teamId: string }) {
                 </Link>
                 {p.note && <div className="mt-0.5 truncate pl-4 text-[11px] text-ink-2">{p.note}</div>}
               </td>
-              <td className="px-2 py-2.5"><StageRail stage={p.stage} onHold={p.onHold} size="sm" /></td>
+              <td className="px-2 py-2.5"><StageRail stage={p.stage} trackStep={p.trackStep} onHold={p.onHold} size="sm" /></td>
               <td className="px-2 py-2.5">
                 {p.nextMilestone ? (
                   <>

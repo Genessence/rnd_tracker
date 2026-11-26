@@ -1,5 +1,6 @@
 // Delay ledger (plan section 9): where the lost days went, by reason and by department, plus every date change.
 import { X } from 'lucide-react';
+import { canSeeLedger } from '../../domain/access';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -14,6 +15,11 @@ import { useStore } from '../../store/store';
 const field = 'h-8 rounded-input border border-line bg-surface px-2 text-[12px] text-ink';
 
 export function LedgerPage() {
+  const allowed = useStore((s) => canSeeLedger(s, s.currentPersonId));
+  return allowed ? <Ledger /> : <PageHeader title="Delay ledger" subtitle="Team leads and above." />;
+}
+
+function Ledger() {
   const allChanges = useStore((s) => s.dateChanges);
   const reasonCodes = useStore((s) => s.reasonCodes);
   const teams = useStore((s) => s.teams);

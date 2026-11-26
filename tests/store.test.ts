@@ -336,3 +336,13 @@ describe('questionnaire phase 2: gates, status override, roles', () => {
     expect(s().tasks.length).toBe(n);
   });
 });
+
+describe('weekly export (Q5)', () => {
+  it('builds the four review tables from the store', async () => {
+    const { tables } = await import('../src/features/export/weeklyExport');
+    const t = tables(s());
+    expect(t.map((x) => x.name)).toEqual(['Projects', 'Blockers', 'Days lost', 'Reviews 15-30 days']);
+    expect(t[0].rows.length).toBe(s().projects.length);
+    expect(t.every((x) => x.rows.every((r) => r.length === x.head.length))).toBe(true);
+  });
+});

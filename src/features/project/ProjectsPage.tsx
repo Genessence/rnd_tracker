@@ -1,5 +1,6 @@
 // #/projects: portfolio list with team / stage / RAG / customer filters.
 import { useMemo, useState } from 'react';
+import { canSeeProject } from '../../domain/access';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
 import { NewProjectButton, useLeadTeam } from './LeadActions';
@@ -18,12 +19,15 @@ const field = 'h-8 rounded-input border border-line bg-surface px-2 text-[12px] 
 
 export function ProjectsPage() {
   const navigate = useNavigate();
-  const projects = useStore((s) => s.projects);
+  const all = useStore((s) => s.projects);
+  const meId = useStore((s) => s.currentPersonId);
   const teams = useStore((s) => s.teams);
   const people = useStore((s) => s.people);
   const leadTeam = useLeadTeam();
   const tasks = useStore((s) => s.tasks);
   const requests = useStore((s) => s.requests);
+  // Q22: only projects you are on (team, owner, assigned); leads and above see all.
+  const projects = useMemo(() => all.filter((p) => canSeeProject({ people, teams, tasks }, meId, p)), [all, people, teams, tasks, meId]);
   const [team, setTeam] = useState('');
   const [stage, setStage] = useState('');
   const [rag, setRag] = useState<Rag | ''>('');
@@ -120,7 +124,7 @@ export function ProjectsPage() {
                   </td>
                   <td className="whitespace-nowrap px-2 py-2">{teamName(p.teamId)}</td>
                   <td className="px-2 py-2">{p.customer ?? <span className="text-ink-2">–</span>}</td>
-                  <td className="px-2 py-2"><StageRail stage={p.stage} onHold={p.onHold} size="sm" /></td>
+                  <td className="px-2 py-2"><StageRail stage={p.stage} trackStep={p.trackStep} onHold={p.onHold} size="sm" /></td>
                   <td className="px-2 py-2">
                     {p.nextMilestone ? <><div>{p.nextMilestone}</div>{p.nextMilestoneDate && <div className="num text-[11px] text-ink-2">{fmtShort(p.nextMilestoneDate)}</div>}</> : <span className="text-ink-2">–</span>}
                   </td>
