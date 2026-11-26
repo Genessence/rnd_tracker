@@ -8,7 +8,7 @@ import { ActionCard, cx, DatePair, WaitingChip } from '../../design';
 import { isDueThisWeek, isOverdue } from '../../domain/metrics';
 import { ASK_LABEL, type AskKind, type Task, type WaitingOn } from '../../domain/types';
 import { addDays, daysBetween, fmtDay, fmtLong, fmtShort } from '../../lib/dates';
-import { headId } from '../../domain/rules';
+import { dateChangeApprover, headId } from '../../domain/rules';
 import { isRequestLive, selectExceptions, selectMyActivities, selectMyTasks } from '../../store/selectors';
 import { useStore } from '../../store/store';
 import { ExceptionRow } from '../tower/TowerPage';
@@ -381,7 +381,7 @@ function MoveSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
 
       <span className={label}>Reason <span className="text-late">(required)</span></span>
       <div role="radiogroup" aria-label="Reason" className="mb-3 grid grid-cols-2 gap-1.5">
-        {reasonCodes.map((r) => (
+        {reasonCodes.filter((r) => !r.system).map((r) => (
           <button key={r.code} type="button" role="radio" aria-checked={reason === r.code} onClick={() => setReason(r.code)}
             className={cx('rounded-input border px-2 py-1.5 text-left text-[12px]', reason === r.code ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line hover:border-ink-2')}>
             {r.label}
@@ -443,7 +443,7 @@ function WaitSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
     <Sheet phone={phone} title="Waiting on…" onClose={onClose}>
       <p className="mb-3 font-medium">{t.title}</p>
       <div role="tablist" className="mb-3 grid grid-cols-4 gap-1 rounded-input border border-line bg-canvas p-0.5">
-        {([['DEPT', 'Department'], ['TEAM', 'R&D team'], ['PERSON', 'Person'], ['HEAD', 'Head']] as const).map(([id, l]) => (
+        {([['DEPT', 'Department'], ['TEAM', 'R&D team'], ['PERSON', 'Person'], ['HEAD', 'Head / TL']] as const).map(([id, l]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             className={cx('rounded-[4px] py-1 text-[12px] font-medium', tab === id ? 'bg-surface text-wait shadow-[0_0_0_1px_var(--line)]' : 'text-ink-2')}>
             {l}
@@ -495,13 +495,21 @@ function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) 
   const [ask, setAsk] = useState('');
   const [date, setDate] = useState(addDays(task?.committedDate && task.committedDate > today ? task.committedDate : today, 7));
   const needsDate = kind === 'DATE_EXTENSION';
+  // Who decides (client Q13): date changes go to the team lead unless they pass the milestone or the project is red.
+  const approver = useStore((s) => (needsDate ? dateChangeApprover(s, task, date) : headId(s)));
+  const toHead = useStore((s) => approver === headId(s));
+  const self = useStore((s) => approver === s.currentPersonId);
+  const approverName = useStore((s) => s.people.find((p) => p.id === approver)?.name ?? '');
+  const who = toHead ? 'R&D head' : `team lead (${approverName})`;
   const ok = title.trim() && (ask.trim() || kind === 'APPROVAL') && (!needsDate || (task && date));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ok) return;
     raiseAsk({ kind, title: title.trim(), ask: ask.trim(), taskId: task?.id, proposedDate: needsDate ? date : undefined });
     onDone({
-      lines: [<><b>{ASK_LABEL[kind]}</b> asked from the R&amp;D head: {title.trim()}</>, task ? 'The task shows ⟶ R&D head until it is answered. You will be notified.' : 'It is in his inbox now. You will be notified.'],
+      lines: self
+        ? [<><b>New date {fmtShort(date)}</b> applied: {title.trim()}</>, 'As team lead your change is the approval. It is in the delay ledger.']
+        : [<><b>{ASK_LABEL[kind]}</b> asked from the {who}: {title.trim()}</>, task && toHead ? 'The task shows ⟶ R&D head until it is answered. You will be notified.' : 'It is in their inbox now. You will be notified.'],
     });
   };
   return (
@@ -527,13 +535,20 @@ function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) 
         <label><span className={label}>New date (committed {fmtShort(task.committedDate)})</span>
           <input type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="h-9 w-full rounded-input border border-line px-2.5 text-[13px] outline-none focus:border-accent" />
         </label>
-      ) : <p className="text-table text-late">Raise a date extension from the task: Waiting on… → Head.</p>)}
+      ) : <p className="text-table text-late">Raise a date extension from the task: Waiting on… → Head / TL.</p>)}
+      {needsDate && task && (
+        <p className="text-table text-ink-2">
+          {self ? 'You lead this team, so the new date applies straight away.'
+            : toHead ? 'Goes to the R&D head: the new date passes the project milestone or the project is red.'
+            : `Goes to your team lead, ${approverName}. The R&D head only sees it if it passes the milestone or the project is red.`}
+        </p>
+      )}
       <label><span className={label}>{kind === 'INVOLVE' ? 'Who / which team, and why' : kind === 'APPROVAL' ? 'Details (optional)' : 'Details'}</span>
         <textarea value={ask} onChange={(e) => setAsk(e.target.value)} rows={3}
           placeholder={kind === 'DATE_EXTENSION' ? 'Why the extra days are needed' : kind === 'INVOLVE' ? 'e.g. Need Electronics to join the DV review' : 'One or two lines the head can act on'}
           className="w-full rounded-input border border-line px-2.5 py-2 text-[13px] outline-none focus:border-accent" />
       </label>
-      <button type="submit" disabled={!ok} className="h-10 rounded-input bg-accent text-[13px] font-medium text-surface disabled:opacity-40">Send to R&amp;D head</button>
+      <button type="submit" disabled={!ok} className="h-10 rounded-input bg-accent text-[13px] font-medium text-surface disabled:opacity-40">{self ? 'Apply new date' : `Send to ${who}`}</button>
     </form>
   );
 }

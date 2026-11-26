@@ -4,7 +4,7 @@ import { mulberry32 } from '../src/lib/prng';
 import { countTasks, needsHead, projectsAtRed } from '../src/domain/metrics';
 import { buildInitialState, defaultSettings, HERO_ACTIVITY_ID, SHOWCASE_PROJECT_ID, template } from '../src/domain/seed';
 import { scheduleTemplate } from '../src/domain/scheduler';
-import { evaluate, propagateRequestDate } from '../src/domain/rules';
+import { dateChangeApprover, evaluate, propagateRequestDate } from '../src/domain/rules';
 import { daysLostByDepartment, plannedVsActualTat } from '../src/domain/ledger';
 import type { DomainState, Project, Request, RuleId, Task } from '../src/domain/types';
 
@@ -131,6 +131,9 @@ describe('rules R1-R6', () => {
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-29' })] }), 'R4').map((e) => e.routedToId)).toEqual(['eng']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-26' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-30' })] }), 'R4')).toHaveLength(0);
+    // 7 more days after the leader (24 days): the head as well; not at 23.
+    expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-19' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead', 'head']);
+    expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-20' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-01', status: 'DONE' })] }), 'R4')).toHaveLength(0);
   });
 
@@ -145,8 +148,15 @@ describe('rules R1-R6', () => {
     expect(fired(world({ tasks: atLimit }), 'R5')).toHaveLength(0);
   });
 
+  it('date-change approver: team lead inside the milestone; head past it or on a red project', () => {
+    const w = world();
+    expect(dateChangeApprover(w, task(), '2026-10-30')).toBe('lead');
+    expect(dateChangeApprover(w, task(), '2026-10-31')).toBe('head');
+    expect(dateChangeApprover(world({ projects: [{ ...project, rag: 'red' }] }), task(), '2026-10-20')).toBe('head');
+  });
+
   it('R6 fires when OPEN more than 2 working days after raised, not at 2 or once acknowledged', () => {
-    expect(fired(world({ requests: [req()] }), 'R6', '2026-10-15').map((e) => e.routedToId)).toEqual(['dqa-lead']);
+    expect(fired(world({ requests: [req()] }), 'R6', '2026-10-15').map((e) => e.routedToId)).toEqual(['dqa-lead', 'lead']); // + raising TL
     expect(fired(world({ requests: [req()] }), 'R6', '2026-10-14')).toHaveLength(0);
     expect(fired(world({ requests: [req({ status: 'ACKNOWLEDGED' })] }), 'R6', '2026-10-20')).toHaveLength(0);
   });

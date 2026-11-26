@@ -86,15 +86,36 @@ describe('store actions', () => {
     expect(s().projects.find((p) => p.id === pid)!.plan!.find((a) => `${pid}:${a.activityId}` === mine[0].id)).toMatchObject({ status: 'DONE', actualEnd: '2026-10-13' });
   });
 
-  it('asks to the head: date extension approval moves the task; bring-in creates a task; task stops waiting', () => {
+  it('date change inside the milestone goes to the team lead, not the head; the lead approves it', () => {
     s().setPersona('p-jatin-sharma');
     const id = s().raiseAsk({ kind: 'DATE_EXTENSION', title: 'Hitachi WAC grill lock modification', ask: 'Vendor late', taskId: 'tsk-004', proposedDate: '2026-10-27' });
+    expect(selectHeadInbox(s()).some((e) => e.entityId === id)).toBe(false);
+    const ex = selectExceptions(s()).find((e) => e.entityId === id)!;
+    expect(ex.routedToId).toBe('p-satbir-singh');
+    expect(task('tsk-004').waitingOn).not.toEqual({ kind: 'HEAD' });
+    s().setPersona('p-satbir-singh');
+    expect(s().decideException(ex, 'DECIDE', '')).toBe(true);
+    expect(task('tsk-004')).toMatchObject({ forecastDate: '2026-10-27', committedDate: '2026-10-27' });
+    expect(s().dateChanges.at(-1)).toMatchObject({ field: 'committed', reasonCode: 'TL_APPROVED_EXTENSION' });
+  });
+
+  it('team lead changing a date within the rules is approved on the spot', () => {
+    s().setPersona('p-satbir-singh');
+    const id = s().raiseAsk({ kind: 'DATE_EXTENSION', title: 'Software validation', ask: 'Build late', taskId: 'tsk-011', proposedDate: '2026-10-20' });
+    expect(s().decisions.find((d) => d.id === id)!.status).toBe('DECIDED');
+    expect(task('tsk-011').committedDate).toBe('2026-10-20');
+  });
+
+  it('asks to the head: date past the milestone needs the head; bring-in creates a task; task stops waiting', () => {
+    s().setPersona('p-jatin-sharma');
+    const id = s().raiseAsk({ kind: 'DATE_EXTENSION', title: 'Hitachi WAC grill lock modification', ask: 'Vendor late', taskId: 'tsk-004', proposedDate: '2026-11-03' });
     expect(task('tsk-004').waitingOn).toEqual({ kind: 'HEAD' });
     const ex = selectHeadInbox(s()).filter((e) => e.entityId === id || e.entityId === 'tsk-004');
     expect(ex.map((e) => e.entityId)).toEqual([id]); // one inbox item, not two
     s().setPersona('p-mahender');
     expect(s().decideException(ex[0], 'DECIDE', '')).toBe(true);
-    expect(task('tsk-004')).toMatchObject({ forecastDate: '2026-10-27', committedDate: '2026-10-27', waitingOn: null });
+    expect(task('tsk-004')).toMatchObject({ forecastDate: '2026-11-03', committedDate: '2026-11-03', waitingOn: null });
+    expect(s().dateChanges.at(-1)).toMatchObject({ reasonCode: 'HEAD_APPROVED_EXTENSION' });
 
     s().setPersona('p-jatin-sharma');
     const id2 = s().raiseAsk({ kind: 'INVOLVE', title: 'Need Electronics in DV review', ask: 'Software owner' });
@@ -187,6 +208,19 @@ describe('store actions', () => {
     s().confirmDelivery(reqId, true);
     expect(s().requests.find((r) => r.id === reqId)!.receivedAt).toBe('2026-10-13');
     expect(deliveryScorecard(s().requests).find((r) => r.dept === 'plant-ppc')).toMatchObject({ delivered: 1, onTime: 1 });
+  });
+
+  it('R&D records a non-logging department\'s steps: commit is accepted at once, the dept lead is emailed, delivery closes it', () => {
+    s().setPersona('p-jatin-sharma');
+    s().acknowledgeRequest('req-001');
+    expect(s().commitRequest('req-001', '2026-10-15')).toBe(true);
+    const r = () => s().requests.find((x) => x.id === 'req-001')!;
+    expect(r().status).toBe('ACCEPTED');
+    expect(r().history.at(-1)!.detail).toContain('entered by R&D');
+    expect(s().emails.at(-1)!.toIds).toEqual(['p-dqa-lead']);
+    expect(task('tsk-011').forecastDate).toBe('2026-10-16');
+    s().deliverRequest('req-001');
+    expect(r()).toMatchObject({ status: 'DONE', receivedAt: s().demoToday });
   });
 
   it('dispute: booked lead is notified, disputes once, head upholding removes the booking', () => {

@@ -161,6 +161,7 @@ export interface Decision {
   stage?: StageCode; // GATE: the stage being closed
   changeId?: string; // dispute of a date change's booking
   lessons?: string; // GATE: lessons learned in the stage being closed
+  approverId?: string; // who decides it; the head when absent (DATE_EXTENSION may go to the team lead)
 }
 
 /** What the person needs from the head. Seed uses DECISION / SUPPORT / ESCALATION. */
@@ -258,6 +259,7 @@ export interface Lab {
 export interface ReasonCode {
   code: string;
   label: string;
+  system?: boolean; // set by the tool (approvals), never picked by a person
 }
 
 export interface EscalationRule {
@@ -279,6 +281,7 @@ export interface Settings {
   r1SlipDays: number; // calendar days forecast beyond committed
   r4StaleDays: number; // days since lastUpdatedAt
   r4EscalateAfterDays: number; // extra days before routing to the team leader
+  r4HeadAfterDays: number; // further days before the head is told as well
   r5LoadPct: number; // % of weekly capacity
   r5WeeklyCapacity: number; // load points per week
   r6AckWorkingDays: number; // working days a request may stay OPEN

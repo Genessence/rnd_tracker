@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { buildInitialState, template, type SeedState } from '../domain/seed';
-import { cascadePlan, headId, leaderOf, propagateRequestDate } from '../domain/rules';
+import { cascadePlan, dateChangeApprover, headId, isOfflineTeam, leaderOf, propagateRequestDate } from '../domain/rules';
 import { applyProgress, instantiatePlan, scheduleTemplate } from '../domain/scheduler';
 import { advanceStage, gateChecklist, nextStage } from '../domain/gate';
 import { liveRag } from '../domain/metrics';
@@ -208,6 +208,23 @@ export const useStore = create<Store>()(
         return dc;
       };
 
+      /** An approved date extension becomes the new forecast and commitment (two ledger entries). */
+      const applyExtension = (taskId: string, date: string, reasonCode: string, note?: string) => {
+        const t = get().tasks.find((x) => x.id === taskId);
+        if (!t || date === t.committedDate) return;
+        const c1 = change({ entity: 'task', entityId: t.id, field: 'forecast', from: t.forecastDate, to: date, reasonCode, note });
+        const c2 = change({ entity: 'task', entityId: t.id, field: 'committed', from: t.committedDate, to: date, reasonCode, note });
+        patchTask(t.id, (x) => ({ ...x, forecastDate: date, committedDate: date }));
+        set((st) => ({ dateChanges: [...st.dateChanges, c1, c2] }));
+      };
+      /** True when I record a request step for a department that does not log in (client Q17). */
+      const onBehalf = (r: Request) => {
+        const s = get();
+        const team = s.people.find((p) => p.id === s.currentPersonId)?.teamId;
+        return isOfflineTeam(s, r.toId) && team !== r.toId && leaderOf(s, r.toId) !== s.currentPersonId;
+      };
+      const behalfNote = (r: Request) => `entered by R&D for ${get().teams.find((t) => t.id === r.toId)?.name ?? r.toId}`;
+
       const runPropagation = (requestId: string) => {
         const s = get();
         const req = s.requests.find((r) => r.id === requestId);
@@ -374,7 +391,9 @@ export const useStore = create<Store>()(
         },
 
         acknowledgeRequest: (id) => {
-          patchRequest(id, (r) => ({ ...r, status: 'ACKNOWLEDGED', history: [...r.history, { at: today(), byId: me(), type: 'ACKNOWLEDGED' }] }));
+          const r0 = get().requests.find((x) => x.id === id);
+          const detail = r0 && onBehalf(r0) ? behalfNote(r0) : undefined;
+          patchRequest(id, (r) => ({ ...r, status: 'ACKNOWLEDGED', history: [...r.history, { at: today(), byId: me(), type: 'ACKNOWLEDGED', detail }] }));
           log('REQUEST_ACK', id);
         },
 
@@ -387,13 +406,19 @@ export const useStore = create<Store>()(
             const c = change({ entity: 'request', entityId: id, field: 'committed', from: r.committedDate!, to: date, reasonCode: reasonCode!, note, attributedTo });
             set((s) => ({ dateChanges: [...s.dateChanges, c] }));
           }
+          // R&D entering the department's date has already agreed it, so it is accepted straight away.
+          const behalf = onBehalf(r);
+          const detail = recommit ? `${fmtShort(r.committedDate!)} → ${fmtShort(date)} (${reasonCode})` : fmtShort(date);
           patchRequest(id, (x) => ({
-            ...x, status: 'COMMITTED', committedDate: date,
-            history: [...x.history, { at: today(), byId: me(), type: 'COMMITTED', detail: recommit ? `${fmtShort(r.committedDate!)} → ${fmtShort(date)} (${reasonCode})` : fmtShort(date) }],
+            ...x, status: behalf ? 'ACCEPTED' : 'COMMITTED', committedDate: date,
+            history: [...x.history, { at: today(), byId: me(), type: 'COMMITTED', detail: behalf ? `${detail} · ${behalfNote(r)}` : detail }],
           }));
-          get().notify(r.raisedById, 'COMMITMENT', `${r.title}: committed ${fmtShort(date)}`, id, `/requests?id=${id}`);
+          if (r.raisedById !== me()) get().notify(r.raisedById, 'COMMITMENT', `${r.title}: committed ${fmtShort(date)}`, id, `/requests?id=${id}`);
+          const deptLead = leaderOf(get(), r.toId);
           get().sendEmail({
-            kind: 'COMMITMENT', toIds: [r.raisedById], ccIds: [me()], relatedId: id,
+            kind: 'COMMITMENT', relatedId: id,
+            // On their behalf: the department lead gets the record of what R&D entered for them.
+            ...(behalf ? { toIds: [deptLead], ccIds: [...new Set([me(), r.raisedById])] } : { toIds: [r.raisedById], ccIds: [me()] }),
             subject: `${recommit ? 'Re-committed' : 'Committed'}: ${r.title} by ${fmtShort(date)}`,
             html: `<p><b>${r.title}</b> is committed for <b>${fmtShort(date)}</b>.</p>${recommit ? `<p>Moved from ${fmtShort(r.committedDate!)} (${reasonCode})${note ? `: ${note}` : ''}</p>` : ''}`,
           });
@@ -412,9 +437,13 @@ export const useStore = create<Store>()(
           const s = get();
           const r = s.requests.find((x) => x.id === id);
           if (!r) return;
-          patchRequest(id, (x) => ({ ...x, status: 'DONE', deliveredAt: s.demoToday, history: [...x.history, { at: today(), byId: me(), type: 'DONE', detail: note }] }));
+          const behalf = onBehalf(r);
+          // R&D records delivery from a department itself, so receipt is confirmed in the same step.
+          patchRequest(id, (x) => ({ ...x, status: 'DONE', deliveredAt: s.demoToday, receivedAt: behalf ? s.demoToday : x.receivedAt,
+            history: [...x.history, { at: today(), byId: me(), type: 'DONE', detail: behalf ? [note, behalfNote(r)].filter(Boolean).join(' · ') : note }] }));
           if (r.taskId) patchTask(r.taskId, (t) => ({ ...t, waitingOn: null, status: t.status === 'BLOCKED' ? 'IN_PROGRESS' : t.status, lastUpdatedAt: s.demoToday }));
           if (r.projectId && r.activityId) patchActivity(`${r.projectId}:${r.activityId}`, (a) => ({ ...a, status: a.status === 'BLOCKED' ? 'IN_PROGRESS' : a.status }));
+          if (behalf) { log('REQUEST_DELIVERED', id, behalfNote(r)); return; }
           const late = r.committedDate && s.demoToday > r.committedDate ? ` (${daysBetween(r.committedDate, s.demoToday)}d after the commitment)` : '';
           get().notify(r.raisedById, 'COMMITMENT', `Delivered: ${r.title}. Confirm you received it.`, id, `/requests?id=${id}`);
           get().sendEmail({ kind: 'COMMITMENT', toIds: [r.raisedById], ccIds: [me()], relatedId: id, subject: `Delivered: ${r.title}`,
@@ -479,11 +508,18 @@ export const useStore = create<Store>()(
           const id = nextId('ask');
           const me = s.people.find((p) => p.id === s.currentPersonId)!;
           const task = taskId ? s.tasks.find((t) => t.id === taskId) : undefined;
-          set((st) => ({ decisions: [...st.decisions, { id, teamId: task?.teamId ?? me.teamId, title, ask, raisedById: me.id, kind, status: 'PENDING', raisedOn: st.demoToday, taskId, proposedDate, projectId, stage }] }));
-          if (task) patchTask(task.id, (t) => ({ ...t, waitingOn: { kind: 'HEAD' }, lastUpdatedAt: s.demoToday }));
           const head = headId(s);
-          get().notify(head, 'ESCALATION', `${ASK_LABEL[kind]} needed: ${title}`, id, '/tower');
-          get().sendEmail({ kind: 'ESCALATION', toIds: [head], ccIds: [leaderOf(s, me.teamId)].filter((x) => x !== me.id), relatedId: id,
+          const approver = kind === 'DATE_EXTENSION' ? dateChangeApprover(s, task, proposedDate) : head;
+          set((st) => ({ decisions: [...st.decisions, { id, teamId: task?.teamId ?? me.teamId, title, ask, raisedById: me.id, kind, status: 'PENDING', raisedOn: st.demoToday, taskId, proposedDate, projectId, stage, approverId: approver === head ? undefined : approver }] }));
+          if (approver === me.id && task && proposedDate) {
+            // The team lead moving their own team's date within the rules is the approval itself (logged).
+            applyExtension(task.id, proposedDate, 'TL_APPROVED_EXTENSION', ask);
+            get().decideDecision(id, 'DECIDED', 'Approved by the team lead who raised it');
+            return id;
+          }
+          if (task && approver === head) patchTask(task.id, (t) => ({ ...t, waitingOn: { kind: 'HEAD' }, lastUpdatedAt: s.demoToday }));
+          get().notify(approver, 'ESCALATION', `${ASK_LABEL[kind]} needed: ${title}`, id, approver === head ? '/tower' : '/my-day');
+          get().sendEmail({ kind: 'ESCALATION', toIds: [approver], ccIds: [leaderOf(s, me.teamId)].filter((x) => x !== me.id && x !== approver), relatedId: id,
             subject: `${ASK_LABEL[kind]} needed from you: ${title}`,
             html: `<p><b>${me.name}</b> asks for ${ASK_LABEL[kind].toLowerCase()}: <b>${title}</b></p>${ask ? `<p>${ask}</p>` : ''}${proposedDate ? `<p>New date asked: ${proposedDate}</p>` : ''}` });
           log('ASK_RAISED', id, ASK_LABEL[kind]);
@@ -519,12 +555,8 @@ export const useStore = create<Store>()(
               // Answered either way: the task stops waiting on the head. An approved extension becomes the new commitment.
               patchTask(d0.taskId, (t) => ({ ...t, waitingOn: t.waitingOn?.kind === 'HEAD' ? null : t.waitingOn, lastUpdatedAt: s.demoToday }));
               const t = s.tasks.find((x) => x.id === d0.taskId)!;
-              if (action === 'DECIDE' && d0.kind === 'DATE_EXTENSION' && d0.proposedDate && d0.proposedDate !== t.committedDate) {
-                const c1 = change({ entity: 'task', entityId: t.id, field: 'forecast', from: t.forecastDate, to: d0.proposedDate, reasonCode: 'HEAD_APPROVED_EXTENSION', note });
-                const c2 = change({ entity: 'task', entityId: t.id, field: 'committed', from: t.committedDate, to: d0.proposedDate, reasonCode: 'HEAD_APPROVED_EXTENSION', note });
-                patchTask(t.id, (x) => ({ ...x, forecastDate: d0.proposedDate!, committedDate: d0.proposedDate! }));
-                set((st) => ({ dateChanges: [...st.dateChanges, c1, c2] }));
-              }
+              if (action === 'DECIDE' && d0.kind === 'DATE_EXTENSION' && d0.proposedDate)
+                applyExtension(t.id, d0.proposedDate, d0.approverId ? 'TL_APPROVED_EXTENSION' : 'HEAD_APPROVED_EXTENSION', note);
             }
             if (d0.changeId && (action === 'DECIDE' || action === 'PUSH_BACK')) {
               // Dispute upheld: the days come off that department (unattributed). Rejected: the booking stands.
@@ -560,7 +592,7 @@ export const useStore = create<Store>()(
               get().notify(d.raisedById, 'ESCALATION', `${verb}: ${d.title}`, d.id, `/team/${d.teamId}`);
               get().sendEmail({
                 kind: 'ESCALATION', toIds: [d.raisedById], ccIds: [leaderOf(s, d.teamId)], relatedId: d.id,
-                subject: `${verb} by R&D head: ${d.title}`,
+                subject: `${verb} by ${d.approverId ? 'team lead' : 'R&D head'}: ${d.title}`,
                 html: `<p><b>${d.title}</b></p><p>${verb}${note ? `: ${note}` : '.'}</p>`,
               });
             }
@@ -654,7 +686,7 @@ export const useStore = create<Store>()(
     },
     {
       name: 'rd-control-tower',
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => localStorage),
       // Data only; a schema bump simply restarts from the seed.
       partialize: (s) => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as AppData,

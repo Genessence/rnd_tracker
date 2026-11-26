@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
 import { button, cx, DatePair } from '../../design';
-import { leaderOf } from '../../domain/rules';
+import { isOfflineTeam, leaderOf } from '../../domain/rules';
 import type { Request, RequestStatus } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtDay, fmtShort } from '../../lib/dates';
 import { sendEmail } from '../../sim/mailer';
@@ -185,8 +185,11 @@ function RequestDetail({ r }: { r: Request }) {
   const me = people.find((p) => p.id === meId);
   const team = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
   const name = (id: string) => people.find((p) => p.id === id)?.name ?? id;
-  const isReceiver = me?.teamId === r.toId || leaderOf(s, r.toId) === meId;
+  const inReceivingTeam = me?.teamId === r.toId || leaderOf(s, r.toId) === meId;
   const isRequester = r.raisedById === meId || me?.teamId === r.fromTeamId;
+  // Departments outside R&D do not log in: the requesting R&D team enters their steps for them.
+  const behalf = !inReceivingTeam && isRequester && isOfflineTeam(s, r.toId);
+  const isReceiver = inReceivingTeam || behalf;
   const project = s.projects.find((p) => p.id === r.projectId);
   const task = s.tasks.find((t) => t.id === r.taskId);
   const activity = project?.plan?.find((a) => a.requestId === r.id || a.activityId === r.activityId);
@@ -268,7 +271,7 @@ function RequestDetail({ r }: { r: Request }) {
           </section>
         )}
 
-        <Actions key={r.id} r={r} isReceiver={isReceiver} isRequester={isRequester} today={today} reasonCodes={reasonCodes} />
+        <Actions key={r.id} r={r} isReceiver={isReceiver} isRequester={isRequester} behalf={behalf} today={today} reasonCodes={reasonCodes} />
 
         <section>
           <H>Comments</H>
@@ -305,8 +308,8 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-function Actions({ r, isReceiver, isRequester, today, reasonCodes }: {
-  r: Request; isReceiver: boolean; isRequester: boolean; today: string; reasonCodes: { code: string; label: string }[];
+function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
+  r: Request; isReceiver: boolean; isRequester: boolean; behalf: boolean; today: string; reasonCodes: { code: string; label: string; system?: boolean }[];
 }) {
   const st = useStore();
   const [date, setDate] = useState(r.committedDate ? addWorkingDays(r.committedDate, 3) : r.requestedDate ?? addWorkingDays(today, r.plannedTatDays ?? 3));
@@ -336,24 +339,30 @@ function Actions({ r, isReceiver, isRequester, today, reasonCodes }: {
 
   if (!isReceiver && !isRequester) {
     return card('Your move', <p className="text-table text-ink-2">
-      Switch persona to <b>{team(r.toId)}</b> to acknowledge or commit, or to the requester to accept.
+      {isOfflineTeam(st, r.toId)
+        ? <><b>{team(r.toId)}</b> does not log in. Switch persona to the requesting R&amp;D team to enter their reply.</>
+        : <>Switch persona to <b>{team(r.toId)}</b> to acknowledge or commit, or to the requester to accept.</>}
     </p>, 'border-line');
   }
 
   // Receiving department
   if (isReceiver) {
     if (r.status === 'OPEN') {
-      return card('Your move · acknowledge', <div className="flex items-center justify-between gap-3">
-        <p className="text-table text-ink-2">Acknowledge so {team(r.fromTeamId)} knows it has landed. Unacknowledged after 2 working days escalates (R6).</p>
+      return card(behalf ? `Enter ${team(r.toId)}'s reply · they do not log in` : 'Your move · acknowledge', <div className="flex items-center justify-between gap-3">
+        <p className="text-table text-ink-2">
+          {behalf
+            ? <>Once {team(r.toId)} confirms it has the request (call, mail or meeting), record it here. Unacknowledged after 2 working days escalates to their lead and yours (R6).</>
+            : <>Acknowledge so {team(r.fromTeamId)} knows it has landed. Unacknowledged after 2 working days escalates (R6).</>}
+        </p>
         <button className={primary} onClick={() => {
           st.acknowledgeRequest(r.id);
-          mailRequester(`Acknowledged: ${r.title}`, `<p><b>${team(r.toId)}</b> has acknowledged <b>${r.title}</b> and will commit a date.</p>`);
-        }}><Check size={14} /> Acknowledge</button>
+          if (!behalf) mailRequester(`Acknowledged: ${r.title}`, `<p><b>${team(r.toId)}</b> has acknowledged <b>${r.title}</b> and will commit a date.</p>`);
+        }}><Check size={14} /> {behalf ? `${team(r.toId)} acknowledged` : 'Acknowledge'}</button>
       </div>);
     }
     if (r.status === 'ACKNOWLEDGED') {
-      return card('Your move · commit a date', <div className="flex items-end gap-2">
-        <label className="flex flex-col gap-1 text-[11px] text-ink-2">Committed date
+      return card(behalf ? `Enter the date ${team(r.toId)} committed` : 'Your move · commit a date', <div className="flex items-end gap-2">
+        <label className="flex flex-col gap-1 text-[11px] text-ink-2">{behalf ? `${team(r.toId)} commits to` : 'Committed date'}
           <input type="date" className={cx(field, 'num')} value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
         <span className="pb-2 text-table text-ink-2">{date && fmtDay(date)}{r.plannedTatDays ? ` · TAT ${r.plannedTatDays}d` : ''}</span>
@@ -367,7 +376,7 @@ function Actions({ r, isReceiver, isRequester, today, reasonCodes }: {
         ? card('Commitment', <div className="flex items-center justify-between gap-3">
           <p className="text-table text-ink-2">
             Committed for <b className="num text-ink">{fmtDay(r.committedDate!)}</b>
-            {r.status === 'ACCEPTED' ? ', accepted by the requester.' : ', waiting for the requester to accept.'}
+            {behalf ? `, agreed with ${team(r.toId)} and entered by R&D. They were emailed the date.` : r.status === 'ACCEPTED' ? ', accepted by the requester.' : ', waiting for the requester to accept.'}
           </p>
           <div className="flex shrink-0 gap-2">
             <button className={btn} onClick={() => { setMode('move'); setDate(addWorkingDays(r.committedDate!, 3)); }}>Move commitment…</button>
@@ -382,7 +391,7 @@ function Actions({ r, isReceiver, isRequester, today, reasonCodes }: {
             <label className="flex flex-col gap-1 text-[11px] text-ink-2">Reason
               <select className={field} value={reason} onChange={(e) => setReason(e.target.value)}>
                 <option value="">Choose a reason…</option>
-                {reasonCodes.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                {reasonCodes.filter((c) => !c.system).map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-ink-2">Days lost are booked to

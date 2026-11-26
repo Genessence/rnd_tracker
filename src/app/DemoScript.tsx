@@ -9,7 +9,7 @@ import { PERSONAS } from './personas';
 type Jump = { label: string; personId: string; date?: string; to: string };
 interface Step { title: string; say: string; jumps: Jump[] }
 
-const HEAD = 'p-mahender', SATBIR = 'p-satbir-singh', JATIN = 'p-jatin-sharma', DQA = 'p-dqa-lead';
+const HEAD = 'p-mahender', SATBIR = 'p-satbir-singh', JATIN = 'p-jatin-sharma';
 
 export const DEMO_STEPS: Step[] = [
   { title: 'Control Tower, 13 Oct', say: '“These are your 13 Oct numbers.” 206 open, 42 overdue, 91 waiting. Heatmap: Electronics holds the most.',
@@ -20,15 +20,14 @@ export const DEMO_STEPS: Step[] = [
     jumps: [{ label: 'Satbir · RAC team', personId: SATBIR, to: '/team/rac' }] },
   { title: 'Jatin on the phone', say: 'DV closure shows ⟶ DQA (req-001, not acknowledged). Flag “Hitachi WAC grill lock modification” → Plant PPC in three taps.',
     jumps: [{ label: 'Jatin · My Day (phone)', personId: JATIN, to: '/my-day?phone=1' }] },
-  { title: 'Satbir gives DQA a task', say: 'On the RAC team page, Add task: “MHI 15K3S software validation”, assigned to DQA Lead, due Thu 15 Oct. It lands straight in DQA’s My Day.',
+  { title: 'Jatin enters DQA’s date', say: 'DQA does not log in. On req-001 Jatin records “DQA acknowledged”, then their committed date, Thu 15 Oct. It is accepted at once and DQA’s lead gets the email of what was entered.',
+    jumps: [{ label: 'Jatin · req-001', personId: JATIN, to: '/requests?id=req-001' }] },
+  { title: 'Clock to 15 Oct, DQA slips', say: 'DQA says Tue 20 Oct. Jatin moves the commitment with the reason “Waiting on another department → Electronics”. DV closure follows; the days are booked to Electronics.',
+    jumps: [{ label: 'Jatin · req-001 · 15 Oct', personId: JATIN, date: '2026-10-15', to: '/requests?id=req-001' }] },
+  { title: 'Date change goes to the team lead', say: 'On a task, Waiting on… → Head / TL → Date extension, a date still inside the milestone. It goes to Satbir, not Mahender: the head only sees changes past a milestone or on a red project.',
     jumps: [
-      { label: 'Satbir · RAC team', personId: SATBIR, to: '/team/rac' },
-      { label: 'DQA · My Day', personId: DQA, to: '/my-day' },
-    ] },
-  { title: 'Clock to 15 Oct, DQA moves the date', say: 'In My Day, DQA moves it to Tue 20 Oct with the reason “Waiting on another department → Electronics”. The days are booked to Electronics.',
-    jumps: [
-      { label: 'DQA · My Day · 15 Oct', personId: DQA, date: '2026-10-15', to: '/my-day' },
       { label: 'Jatin · My Day', personId: JATIN, to: '/my-day' },
+      { label: 'Satbir · My Day', personId: SATBIR, to: '/my-day' },
     ] },
   { title: 'Weekly review from the DV stage', say: 'Schedule meeting on DV, show agenda and Simulated Teams link, Simulate: meeting ended, Draft MOM, Publish.',
     jumps: [{ label: '16 Oct · MHI 2028 plan', personId: SATBIR, date: '2026-10-16', to: '/projects/prj-rac-01' }] },

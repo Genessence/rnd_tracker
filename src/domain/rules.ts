@@ -9,6 +9,26 @@ export const headId = (s: Pick<DomainState, 'people'>) => s.people.find((p) => p
 export const leaderOf = (s: Pick<DomainState, 'teams'>, teamId: string) =>
   s.teams.find((t) => t.id === teamId)?.leaderId ?? '';
 
+/** Departments outside R&D do not log in (client Q17): R&D records their acknowledgement, dates and delivery. */
+export const isOfflineTeam = (s: Pick<DomainState, 'teams'>, teamId: string) => {
+  const kind = s.teams.find((t) => t.id === teamId)?.kind;
+  return kind === 'cross-functional' || kind === 'external';
+};
+
+/**
+ * Who approves a committed-date change (client Q13): the team lead; the head when the new date passes the
+ * project's next milestone or the project is red. ponytail: one approver, the head replaces the lead in those
+ * cases (the lead is copied); make it a two-step chain if Amber wants both sign-offs recorded.
+ */
+export function dateChangeApprover(s: Pick<DomainState, 'teams' | 'people' | 'projects'>, task: Task | undefined, proposedDate?: string): string {
+  const head = headId(s);
+  if (!task) return head;
+  const p = s.projects.find((x) => x.id === task.projectId);
+  const pastMilestone = !!p?.nextMilestoneDate && !!proposedDate && proposedDate > p.nextMilestoneDate;
+  if (p?.rag === 'red' || pastMilestone) return head;
+  return leaderOf(s, task.teamId) || head;
+}
+
 export function evaluate(state: RuleState, demoToday: string): Exception[] {
   const { settings: cfg, projects, tasks } = state;
   const head = headId(state);
@@ -70,16 +90,18 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
       detail: 'Waiting on R&D head', since: t.lastUpdatedAt, routedToId: head });
   for (const d of state.decisions.filter((d) => d.status === 'PENDING'))
     add({ id: `R3:${d.id}`, ruleId: 'R3', entityId: d.id, teamId: d.teamId, title: d.title,
-      detail: d.ask || d.title, since: d.raisedOn, routedToId: head });
+      detail: d.ask || d.title, since: d.raisedOn, routedToId: d.approverId ?? head });
 
-  // R4: not updated for N days -> owner; after N+3 days -> team leader.
+  // R4: not updated for N days -> owner; after N+3 days -> team leader; after N+3+7 days the head as well.
   for (const t of tasks.filter(isOpen)) {
     const age = daysBetween(t.lastUpdatedAt, demoToday);
     if (age < cfg.r4StaleDays) continue;
     const toLeader = age >= cfg.r4StaleDays + cfg.r4EscalateAfterDays;
-    add({ id: `R4:${t.id}:${t.lastUpdatedAt}`, ruleId: 'R4', entityId: t.id, teamId: t.teamId, title: t.title,
-      detail: `Not updated for ${age} days`, since: addDays(t.lastUpdatedAt, cfg.r4StaleDays),
+    const base = { ruleId: 'R4' as const, entityId: t.id, teamId: t.teamId, title: t.title, detail: `Not updated for ${age} days` };
+    add({ ...base, id: `R4:${t.id}:${t.lastUpdatedAt}`, since: addDays(t.lastUpdatedAt, cfg.r4StaleDays),
       routedToId: toLeader ? leaderOf(state, t.teamId) : t.ownerIds[0] });
+    const headAfter = cfg.r4StaleDays + cfg.r4EscalateAfterDays + cfg.r4HeadAfterDays;
+    if (age >= headAfter) add({ ...base, id: `R4:${t.id}:${t.lastUpdatedAt}:head`, since: addDays(t.lastUpdatedAt, headAfter), routedToId: head });
   }
 
   // R5: load above X% of capacity in each of the last 2 full weeks -> team leader (leaders -> head).
@@ -97,12 +119,15 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
       since: weeks[0], routedToId: leader && leader !== person.id ? leader : head });
   }
 
-  // R6: request still OPEN more than N working days after it was raised -> receiving lead.
+  // R6: request still OPEN more than N working days after it was raised -> receiving lead, and the raising team's lead.
   for (const r of state.requests) {
     if (r.status !== 'OPEN' || workingDaysBetween(r.raisedAt, demoToday) <= cfg.r6AckWorkingDays) continue;
-    add({ id: `R6:${r.id}`, ruleId: 'R6', entityId: r.id, teamId: r.fromTeamId, title: r.title,
-      detail: `Not acknowledged since ${r.raisedAt}`, since: addWorkingDays(r.raisedAt, cfg.r6AckWorkingDays + 1),
-      routedToId: leaderOf(state, r.toId) });
+    const base = { ruleId: 'R6' as const, entityId: r.id, teamId: r.fromTeamId, title: r.title,
+      detail: `Not acknowledged since ${r.raisedAt}`, since: addWorkingDays(r.raisedAt, cfg.r6AckWorkingDays + 1) };
+    const receiver = leaderOf(state, r.toId);
+    const raiser = leaderOf(state, r.fromTeamId);
+    add({ ...base, id: `R6:${r.id}`, routedToId: receiver });
+    if (raiser && raiser !== receiver) add({ ...base, id: `R6:${r.id}:raiser`, routedToId: raiser });
   }
   return out;
 }
