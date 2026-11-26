@@ -408,7 +408,6 @@ function GatePanel({ project: p }: { project: Project }) {
   if (!p.plan) return (
     <section className="card px-6 py-10 text-center">
       <p className="text-[15px] font-semibold">No stage-gate plan on this project yet</p>
-      <p className="mt-1 text-ink-2">The gate checklist comes from the R&amp;D cycle template: each stage's sign-offs and documents.</p>
       {canAct && <button type="button" className={cx(btn, 'mt-4')} onClick={() => s.instantiateProjectPlan(p.id)}>Build plan from template</button>}
     </section>
   );
@@ -422,7 +421,6 @@ function GatePanel({ project: p }: { project: Project }) {
             <span className="num text-[13px]"><b className={g.ready ? 'text-ok' : 'text-ink'}>{g.done}</b> / {g.total} done</span>
           </div>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-canvas"><div className={cx('h-full rounded-full', g.ready ? 'bg-ok' : 'bg-accent')} style={{ width: `${g.total ? (g.done / g.total) * 100 : 0}%` }} /></div>
-          <p className="mt-1.5 text-table text-ink-2">Sign-offs and documents from the template for this stage. All must be done before the gate review.</p>
         </div>
         <ul>
           {g.items.map((a) => {
@@ -445,12 +443,12 @@ function GatePanel({ project: p }: { project: Project }) {
       <div className="flex flex-col gap-4">
         <section className={cx('card border-l-4 px-4 py-4', p.onHold ? 'border-l-late' : pending ? 'border-l-risk' : g.ready ? 'border-l-ok' : 'border-l-line')}>
           <h3 className="text-[14px] font-semibold">Gate review</h3>
-          {closed ? <p className="mt-1 text-table text-ok">MP gate passed. Project closed.</p>
-            : p.onHold ? <p className="mt-1 text-table text-late">On hold after the last gate review. A new review can be asked once the issues are fixed.</p>
+          {closed ? <p className="mt-1 text-table text-ok">Closed</p>
+            : p.onHold ? <p className="mt-1 text-table text-late">On hold</p>
             : p.stopped ? <p className="mt-1 text-table text-late">Stopped by the R&amp;D head.</p>
             : pending ? <p className="mt-1 text-table">Waiting for {waitingFor} since <span className="num">{fmtShort(pending.raisedOn)}</span>.{pending.coApprovedBy && <> Approved by {name(pending.coApprovedBy)}.</>}</p>
-            : g.ready ? <p className="mt-1 text-table">All {stage} deliverables are done. Ask the R&amp;D head for a Go to {next ? STAGE_NAME[next] : 'close the project'}.</p>
-            : <p className="mt-1 text-table text-ink-2">{g.total - g.done} deliverable{g.total - g.done === 1 ? '' : 's'} still open. The review unlocks when all are done.</p>}
+            : g.ready ? <p className="mt-1 text-table text-ok">Ready{next ? ` · next: ${STAGE_NAME[next]}` : ''}</p>
+            : <p className="mt-1 text-table text-ink-2">{g.total - g.done} open</p>}
           {canAct && !closed && !pending && g.ready && (
             <label className="mt-3 block">
               <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-ink-2">Lessons learned this stage</span>
@@ -511,7 +509,6 @@ function TaskPlan({ project }: { project: Project }) {
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
           <h2 className="text-[15px] font-semibold">Tracked tasks</h2>
-          <p className="text-table text-ink-2">This project tracks its summary and tasks. The full 137-activity plan is shown on MHI 2028 BEE line-up.</p>
         </div>
         <ScheduleButton projectId={project.id} stage={project.stage} />
       </div>
@@ -561,7 +558,6 @@ function ProjectMeetings({ project }: { project: Project }) {
         <FileText size={22} className="text-ink-2" />
         <div>
           <div className="font-semibold">No meetings yet</div>
-          <p className="text-table text-ink-2">Schedule a review from a stage; its minutes and actions will appear here.</p>
         </div>
         <ScheduleButton projectId={project.id} stage={project.stage} />
       </section>

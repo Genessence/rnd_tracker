@@ -104,11 +104,11 @@ function MyDayApp({ phone }: { phone: boolean }) {
     [s, currentPersonId]);
   const person = (id: string) => s.people.find((p) => p.id === id)?.name ?? id;
   const counts = [
-    ...(routed.length ? [{ id: 'input', label: 'Needs your input', sub: 'Decide, approve, accept or push back', n: routed.length, tone: 'accent' as const, icon: Gavel }] : []),
+    ...(routed.length ? [{ id: 'input', label: 'Needs your input', n: routed.length, tone: 'accent' as const, icon: Gavel }] : []),
     ...(incoming.length ? [{ id: 'req', label: 'Requests to your team', sub: `${incoming.filter((r) => r.status === 'OPEN').length} to acknowledge`, n: incoming.length, tone: 'wait' as const, icon: Inbox }] : []),
-    { id: 'overdue', label: 'Overdue', sub: 'Close it or move the date', n: groups[0].items.length, tone: 'late' as const, icon: CalendarX },
-    { id: 'today', label: 'Due today', sub: 'On your plate today', n: groups[1].items.length, tone: 'accent' as const, icon: CalendarCheck },
-    { id: 'week', label: 'This week', sub: 'Coming up', n: groups[2].items.length, tone: 'ok' as const, icon: CalendarDays },
+    { id: 'overdue', label: 'Overdue', n: groups[0].items.length, tone: 'late' as const, icon: CalendarX },
+    { id: 'today', label: 'Due today', n: groups[1].items.length, tone: 'accent' as const, icon: CalendarCheck },
+    { id: 'week', label: 'This week', n: groups[2].items.length, tone: 'ok' as const, icon: CalendarDays },
   ].slice(0, 3);
 
   return (
@@ -133,7 +133,7 @@ function MyDayApp({ phone }: { phone: boolean }) {
         {me?.role !== 'HEAD' && (
           <button type="button" onClick={() => setSheet({ kind: 'ask' })}
             className="card flex items-center justify-center gap-2 border-dashed px-3 py-2.5 text-[13px] font-medium text-accent hover:border-accent">
-            <MessageSquarePlus size={15} aria-hidden /> {phone ? 'Ask R&D head' : 'Ask R&D head: decision, input, approval, date extension or people'}
+            <MessageSquarePlus size={15} aria-hidden /> Ask R&amp;D head
           </button>
         )}
         {routed.length > 0 && (
@@ -178,7 +178,7 @@ function MyDayApp({ phone }: { phone: boolean }) {
           </section>
         )}
         {mine.length === 0 && incoming.length === 0 && routed.length === 0 && (
-          <div className="card px-4 py-10 text-center text-ink-2">No open tasks for you. Switch to Jatin Sharma to see an engineer's day.</div>
+          <div className="card px-4 py-10 text-center text-ink-2">No open tasks.</div>
         )}
         {groups.filter((g) => g.items.length).map((g) => (
           <section key={g.id} id={`mdg-${g.id}`} aria-label={g.label} className="scroll-mt-4">
@@ -365,7 +365,7 @@ function MoveSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
   return (
     <Sheet phone={phone} title="Move forecast" onClose={onClose}>
       <p className="font-medium">{t.title}</p>
-      <p className="mb-3 mt-1 text-table text-ink-2">Now <DatePair committed={t.committedDate} forecast={t.forecastDate} />. Dates never move silently: pick a reason.</p>
+      <p className="mb-3 mt-1 text-table text-ink-2">Now <DatePair committed={t.committedDate} forecast={t.forecastDate} /></p>
 
       <span className={label}>New forecast</span>
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
@@ -535,12 +535,10 @@ function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) 
         <label><span className={label}>New date (committed {fmtShort(task.committedDate)})</span>
           <input type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="h-9 w-full rounded-input border border-line px-2.5 text-[13px] outline-none focus:border-accent" />
         </label>
-      ) : <p className="text-table text-late">Raise a date extension from the task: Waiting on… → Head / TL.</p>)}
+      ) : <p className="text-table text-late">Open from a task</p>)}
       {needsDate && task && (
         <p className="text-table text-ink-2">
-          {self ? 'You are the approver, so the new date applies straight away.'
-            : toHead ? 'Goes to the R&D head: the new date passes the project milestone or the project is red.'
-            : `Goes to your team lead, ${approverName}. The R&D head only sees it if it passes the milestone or the project is red.`}
+          {self ? 'Applies now' : `Approver: ${toHead ? 'R&D head' : approverName}`}
         </p>
       )}
       <label><span className={label}>{kind === 'INVOLVE' ? 'Who / which team, and why' : kind === 'APPROVAL' ? 'Details (optional)' : 'Details'}</span>
@@ -599,10 +597,9 @@ function SidePanel() {
       <section className="card">
         <div className="border-b border-line px-4 py-3">
           <h2 className="text-[15px] font-semibold">What your taps did</h2>
-          <p className="text-table text-ink-2">Every update is logged and reaches the team page and the tower at once.</p>
         </div>
         <ul>
-          {mine.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">Nothing yet today. Tap ✓, ↷ or ⚑ on a task.</li>}
+          {mine.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">Nothing yet today</li>}
           {mine.map((l) => (
             <li key={l.id} className="border-b border-line px-4 py-2 last:border-0">
               <div className="text-table"><span className="font-medium">{ACTION_TEXT[l.action] ?? l.action.toLowerCase().replace(/_/g, ' ')}</span> · {titleOf(l.entityId)}</div>
@@ -617,7 +614,6 @@ function SidePanel() {
       <section className="card">
         <div className="border-b border-line px-4 py-3">
           <h2 className="text-[15px] font-semibold">Requests you raised</h2>
-          <p className="text-table text-ink-2">Each blocker has an address and a committed date both sides see.</p>
         </div>
         <ul>
           {myReqs.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">No requests raised.</li>}

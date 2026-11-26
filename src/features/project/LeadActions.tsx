@@ -198,7 +198,6 @@ function AddTaskForm({ teamId: fixedTeam, projectId, stage, title: t0, onDone }:
   if (done) return (
     <div className="px-5 py-6 text-center">
       <p className="text-[15px] font-semibold">Task assigned to {done}</p>
-      <p className="mt-1 text-table text-ink-2">It is on their My Day now, and an assignment email is in the Outbox.</p>
       <div className="mt-4 flex justify-center gap-2">
         <button type="button" className={btn} onClick={() => { setDone(null); setTitle(''); }}>Add another</button>
         <button type="button" className={btnPrimary} onClick={onDone}>Done</button>

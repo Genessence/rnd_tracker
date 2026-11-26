@@ -80,7 +80,6 @@ function Ledger() {
     <>
       <PageHeader
         title="Delay ledger"
-        subtitle="Every date that moved, who moved it and why. Days lost are booked to the cause, not to whoever reported it."
         actions={
           <div className="flex rounded-input border border-line bg-surface p-0.5" role="group" aria-label="Period">
             {[['', 'All history'], ['demo', `Since ${fmtShort(DEFAULT_DEMO_TODAY)}`]].map(([v, l]) => (
@@ -99,8 +98,8 @@ function Ledger() {
       />
 
       <div className="mb-4 grid grid-cols-4 gap-3">
-        <KpiTile label="Days lost" value={total} tone="late" hint="calendar days, tasks + plan activities" />
-        <KpiTile label="Date changes logged" value={changes.length} hint="each one has a reason code" />
+        <KpiTile label="Days lost" value={total} tone="late" />
+        <KpiTile label="Date changes logged" value={changes.length} />
         <KpiTile
           label="Most days booked to"
           value={topDept ? `${topDept.days} d` : '—'}
@@ -223,7 +222,6 @@ function BookedToMyTeam() {
     <section className="card mb-4">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-[14px] font-semibold">Booked to {shortTeam(myTeam.name)} <span className="num font-normal text-ink-2">{rows.length}</span></h2>
-        <p className="text-table text-ink-2">Days other teams booked to you. Wrong? Dispute it once: the R&amp;D head decides.</p>
       </div>
       <ul className="max-h-[280px] overflow-y-auto">
         {rows.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">Nothing booked to your team.</li>}
@@ -262,7 +260,6 @@ function Scorecard() {
     <section className="card mb-4">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-[14px] font-semibold">Delivery scorecard</h2>
-        <p className="text-table text-ink-2">Requests each department marked delivered, against the date it committed. Fills as requests are closed.</p>
       </div>
       <table className="w-full text-table">
         <thead><tr className="text-left text-[11px] text-ink-2"><th className="px-4 py-1.5 font-medium">Department</th><th className="py-1.5 text-right font-medium">Open</th><th className="py-1.5 text-right font-medium">Delivered</th><th className="py-1.5 text-right font-medium">On time</th><th className="px-4 py-1.5 text-right font-medium">Avg days late</th></tr></thead>
@@ -293,7 +290,7 @@ function ChartCard({ title, data, label, active, onPick }: {
         <span className="text-[11px] text-ink-2">Click a bar to filter the table</span>
       </div>
       {rows.length === 0 ? (
-        <div className="grid h-[160px] place-items-center text-center text-ink-2">No days lost in this period yet.<br />Move a date with a reason and it lands here.</div>
+        <div className="grid h-[160px] place-items-center text-center text-ink-2">No days lost in this period yet.<br />No date changes yet</div>
       ) : (
         <ResponsiveContainer width="100%" height={Math.max(160, rows.length * 34 + 16)}>
           <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 48, bottom: 4, left: 0 }} barCategoryGap={6}>

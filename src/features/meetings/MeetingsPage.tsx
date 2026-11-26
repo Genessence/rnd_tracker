@@ -34,7 +34,7 @@ export function MeetingsPage() {
     <>
       <PageHeader
         title="Meetings"
-        subtitle={<>Reviews scheduled from a project stage. Transcripts become a draft MOM, and its actions become tasks. <SimulatedTag label="Simulated Teams" /></>}
+        subtitle={<><SimulatedTag label="Simulated Teams" /></>}
         actions={<><button type="button" className={btnPrimary} onClick={() => setOpen(true)}><CalendarPlus size={14} /> Schedule meeting</button></>}
       />
       <WeekView />

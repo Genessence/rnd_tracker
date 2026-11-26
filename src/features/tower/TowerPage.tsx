@@ -24,7 +24,7 @@ export function TowerPage() {
     <>
       <PageHeader
         title="Control Tower"
-        subtitle={<>As of <span className="font-mono text-ink">{fmtLong(today)}</span>. What needs you, and what is going wrong.</>}
+        subtitle={<span className="font-mono text-ink">{fmtLong(today)}</span>}
         actions={<><ExportMenu /><AddTaskButton /><NewProjectButton /></>}
       />
       <ActionCards onPick={pick} />
@@ -164,14 +164,14 @@ function ActionCards({ onPick }: { onPick: (g: Group) => void }) {
   const inGroup = useInGroup();
   const n = (g: Group) => inbox.filter((e) => inGroup(e, g)).length;
   const cards = [
-    { g: 'DECIDE' as Group, n: n('DECIDE'), title: 'Decisions & input', sub: 'Decide or reply', icon: Gavel, tone: 'accent' },
-    { g: 'APPROVAL' as Group, n: n('APPROVAL'), title: 'Approvals & gates', sub: 'Approve, reject, or Go / Hold a gate', icon: ShieldCheck, tone: 'accent' },
-    { g: 'DATES' as Group, n: n('DATES'), title: 'Date extensions', sub: 'Accept the new date or push back', icon: CalendarX, tone: 'late' },
-    { g: 'PEOPLE' as Group, n: n('PEOPLE'), title: 'Involve people', sub: 'Bring the right person in', icon: UserPlus, tone: 'risk' },
+    { g: 'DECIDE' as Group, n: n('DECIDE'), title: 'Decisions & input', icon: Gavel, tone: 'accent' },
+    { g: 'APPROVAL' as Group, n: n('APPROVAL'), title: 'Approvals & gates', icon: ShieldCheck, tone: 'accent' },
+    { g: 'DATES' as Group, n: n('DATES'), title: 'Date extensions', icon: CalendarX, tone: 'late' },
+    { g: 'PEOPLE' as Group, n: n('PEOPLE'), title: 'Involve people', icon: UserPlus, tone: 'risk' },
   ] as const;
   return (
     <section aria-label="Needs your attention" className="grid grid-cols-5 gap-3">
-      {cards.map((c) => <ActionCard key={c.g} n={c.n} title={c.title} sub={c.sub} icon={c.icon} tone={c.tone} onClick={() => onPick(c.g)} />)}
+      {cards.map((c) => <ActionCard key={c.g} n={c.n} title={c.title} icon={c.icon} tone={c.tone} onClick={() => onPick(c.g)} />)}
       <ActionCard n={kpis.waiting} title="Waiting on other teams" icon={Ban} tone="wait" href={top ? `#/requests?to=${top.toId}` : '#/requests'}
         sub={top ? <>Biggest blocker: <b className="text-ink">{shortTeam(teams.find((t) => t.id === top.toId)?.name ?? top.toId)}</b> ({top.total})</> : 'Nobody is blocked'} />
     </section>
@@ -319,7 +319,6 @@ function ExceptionsInbox({ filter, setFilter }: { filter: Group; setFilter: (g: 
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
           <h2 className="text-[15px] font-semibold">Your input needed</h2>
-          <p className="text-table text-ink-2">Clear each one with an action. Every action is logged.</p>
         </div>
         <span className="num text-kpi font-medium text-accent">{inbox.length}</span>
       </div>
@@ -337,7 +336,7 @@ function ExceptionsInbox({ filter, setFilter }: { filter: Group; setFilter: (g: 
         ))}
       </div>
       <ul className="relative max-h-[560px] flex-1 overflow-y-auto">
-        {shown.length === 0 && <li className="px-4 py-12 text-center text-ink-2">Inbox clear. Nothing needs you right now.</li>}
+        {shown.length === 0 && <li className="px-4 py-12 text-center text-ink-2">Inbox clear</li>}
         {rollup(shown, tasks).map((x) => ('items' in x
           ? <ProjectRollup key={x.projectId} projectId={x.projectId} items={x.items} row={(e) => <ExceptionRow key={e.id} ex={e} team={teamName(e.teamId)} person={person} />} />
           : <ExceptionRow key={x.id} ex={x} team={teamName(x.teamId)} raisedBy={decisions.find((d) => d.id === x.entityId)?.raisedById} person={person} />))}

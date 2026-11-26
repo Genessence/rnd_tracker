@@ -60,7 +60,7 @@ export function ProjectsPage() {
 
   return (
     <>
-      <PageHeader title="Projects" subtitle={<><span className="num text-ink">{rows.length}</span> of <span className="num">{projects.length}</span> projects across the model teams</>} actions={leadTeam ? <NewProjectButton teamId={leadTeam} /> : undefined} />
+      <PageHeader title="Projects" subtitle={<><span className="num text-ink">{rows.length}</span> of <span className="num">{projects.length}</span> projects</>} actions={leadTeam ? <NewProjectButton teamId={leadTeam} /> : undefined} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select aria-label="Team" className={field} value={team} onChange={(e) => setTeam(e.target.value)}>
           <option value="">All teams</option>

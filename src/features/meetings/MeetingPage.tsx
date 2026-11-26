@@ -91,7 +91,6 @@ function ScheduledPanel({ m }: { m: Meeting }) {
       <section className="card flex items-center justify-between gap-6 px-5 py-5">
         <div>
           <h2 className="flex items-center gap-2 text-[14px] font-semibold"><Video size={16} className="text-accent" /> The meeting runs in Microsoft Teams <SimulatedTag /></h2>
-          <p className="mt-1 max-w-[520px] text-ink-2">When it ends, Teams hands the transcript over. The Control Tower turns it into a draft MOM: decisions, actions, owners and dates.</p>
         </div>
         <button type="button" className={cx(btnPrimary, 'h-10 px-4 text-[13px]')} onClick={() => endMeeting(m.id)}>
           <Play size={14} /> Simulate: meeting ended
@@ -133,7 +132,7 @@ function Agenda({ m, large = false }: { m: Meeting; large?: boolean }) {
           })}
         </ol>
       ) : (
-        <p className="px-4 py-4 text-ink-2">Nothing overdue, blocked or open in scope.</p>
+        <p className="px-4 py-4 text-ink-2">Nothing open</p>
       )}
     </section>
   );
@@ -193,7 +192,7 @@ function UploadedFile({ mom }: { mom: Mom }) {
         <span className="flex items-center gap-2"><FileText size={15} className="text-accent" /> Uploaded MOM</span>
         <span className="font-mono text-[11px] font-normal text-ink-2">{mom.upload!.fileName}</span>
       </h2>
-      <p className="border-b border-line px-4 py-1.5 text-[11px] text-ink-2">Uploaded by {by} on {fmtShort(mom.upload!.at)}. The draft on the right was read from this file.</p>
+      <p className="border-b border-line px-4 py-1.5 text-[11px] text-ink-2">{by} · {fmtShort(mom.upload!.at)}</p>
       <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 font-mono text-[11px] leading-[18px]">{mom.upload!.text}</pre>
     </section>
   );
@@ -206,10 +205,8 @@ function DraftCta({ m }: { m: Meeting }) {
     <section className="card flex flex-col items-center justify-center gap-3 px-6 py-10 text-center">
       <Sparkles size={22} className="text-accent" />
       <h2 className="text-[16px] font-semibold">Transcript received: {m.transcript?.length ?? 0} lines</h2>
-      <p className="max-w-[360px] text-ink-2">Rule-based extraction: lines with "Decision" become decisions, "Action for …:" become actions with an owner and a due date.</p>
       <button type="button" className={cx(btnPrimary, 'h-10 px-4 text-[13px]')} onClick={() => draftMom(m.id)}><Sparkles size={14} /> Draft MOM</button>
       <div className="my-2 flex w-full items-center gap-3 text-[11px] uppercase tracking-wide text-ink-2"><span className="h-px flex-1 bg-line" />or upload the minutes<span className="h-px flex-1 bg-line" /></div>
-      <p className="max-w-[360px] text-ink-2">Written your own MOM? Upload it: decisions and actions (owner, due date) become the draft below, ready to review and publish.</p>
       <UploadMom m={m} />
     </section>
   );

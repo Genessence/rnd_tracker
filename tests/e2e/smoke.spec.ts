@@ -27,7 +27,7 @@ test('date change inside the milestone: engineer asks, team lead approves, head 
   await page.getByRole('button', { name: /Waiting on/ }).nth(3).click();
   await page.getByRole('tab', { name: 'Head / TL' }).click();
   await page.getByRole('button', { name: /Date extension/ }).click();
-  await expect(page.getByText(/Goes to your team lead/)).toBeVisible();
+  await expect(page.getByText('Approver: Satbir Singh')).toBeVisible();
   await page.locator('textarea').fill('Fixture rework');
   await page.getByRole('button', { name: /^Send to team lead/ }).click();
   await as('RAC team leader');

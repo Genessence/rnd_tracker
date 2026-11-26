@@ -64,7 +64,7 @@ export function OutboxPage() {
     <>
       <PageHeader
         title="Outbox"
-        subtitle={<>One sample of every email the tower sends, with when it goes and who gets it, followed by the emails sent during this demo. <SimulatedTag label="Simulated Outlook" className="ml-1 align-middle" /></>}
+        subtitle={<><SimulatedTag label="Simulated Outlook" className="ml-1 align-middle" /></>}
       />
 
       <div className="mb-3 flex flex-wrap items-center gap-1.5">

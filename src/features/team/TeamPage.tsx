@@ -20,7 +20,7 @@ function TeamLeadBar({ teamId }: { teamId: string }) {
   if (!lead) return null;
   return (
     <div className="card mb-4 flex items-center gap-3 px-4 py-2.5">
-      <p className="mr-auto text-table text-ink-2"><b className="text-ink">Team leader actions.</b> Start a project's stage-gate workflow, or give a task to an engineer or another department.</p>
+      <span className="mr-auto" />
       <AddTaskButton teamId={lead} />
       <NewProjectButton teamId={lead} />
     </div>
@@ -119,10 +119,10 @@ function TeamActions({ teamId }: { teamId: string }) {
     + s.tasks.filter((t) => t.teamId === teamId && isWaitingOnHead(t)).length;
   return (
     <section aria-label="Needs attention" className="grid grid-cols-4 gap-3">
-      <ActionCard n={routed} title={isMe ? 'Needs your input' : `Needs ${leader?.name.split(' ')[0] ?? 'the leader'}`} sub="Slips, stale and unacknowledged items" icon={Gavel} tone="accent" href={isMe ? '#/my-day' : undefined} />
-      <ActionCard n={k.overdue} title="Overdue" sub="Past forecast: close or move" icon={CalendarX} tone="late" onClick={() => jump('team-todo')} />
-      <ActionCard n={k.waiting} title="Waiting on other teams" sub="Chase the requests" icon={Ban} tone="wait" onClick={() => jump('team-waiting')} />
-      <ActionCard n={toHead} title="With R&D head" sub="Decisions and asks pending" icon={Hourglass} tone="risk" onClick={() => jump('team-head')} />
+      <ActionCard n={routed} title={isMe ? 'Needs your input' : `Needs ${leader?.name.split(' ')[0] ?? 'the leader'}`} icon={Gavel} tone="accent" href={isMe ? '#/my-day' : undefined} />
+      <ActionCard n={k.overdue} title="Overdue" icon={CalendarX} tone="late" onClick={() => jump('team-todo')} />
+      <ActionCard n={k.waiting} title="Waiting on other teams" icon={Ban} tone="wait" onClick={() => jump('team-waiting')} />
+      <ActionCard n={toHead} title="With R&D head" icon={Hourglass} tone="risk" onClick={() => jump('team-head')} />
     </section>
   );
 }
@@ -144,7 +144,7 @@ function ProjectTable({ teamId }: { teamId: string }) {
   );
   return (
     <section className="card" aria-label="Projects">
-      <SectionHead title="Projects" count={projects.length} hint="Stage, next milestone and live task counts" />
+      <SectionHead title="Projects" count={projects.length} />
       <table className="w-full text-table">
         <thead className="text-left text-[11px] uppercase tracking-wide text-ink-2">
           <tr className="border-b border-line">
@@ -223,7 +223,6 @@ function TeamTodo({ teamId }: { teamId: string }) {
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
           <h2 className="text-[15px] font-semibold">Team to-do</h2>
-          <p className="text-table text-ink-2">Every open item, nearest first. “Today” includes anything overdue.</p>
         </div>
         <div role="tablist" className="flex gap-1 rounded-input border border-line bg-canvas p-0.5">
           {TABS.map((t) => (
@@ -294,7 +293,7 @@ function TeamLoad({ teamId }: { teamId: string }) {
 
   return (
     <section className="card" aria-label="Team load">
-      <SectionHead title="Team load this week" hint={`Load points vs capacity ${cap}`} />
+      <SectionHead title="Team load this week" />
       <ul className="flex flex-col gap-2 px-4 py-3">
         {rows.map(({ p, load, owns }) => {
           const pct = Math.min(100, (load / (cap * 1.5)) * 100);
@@ -348,7 +347,7 @@ function WaitingOnOthers({ teamId }: { teamId: string }) {
   const max = Math.max(1, ...rows.map((r) => r.total));
   return (
     <section id="team-waiting" className="card scroll-mt-4" aria-label="Waiting on other teams">
-      <SectionHead title="Waiting on other teams" count={live.length} hint="Live requests this team raised, by receiver" />
+      <SectionHead title="Waiting on other teams" count={live.length} />
       <ul className="flex flex-col gap-1.5 px-4 py-3">
         {rows.length === 0 && <li className="py-4 text-center text-ink-2">Nobody is holding this team up.</li>}
         {rows.map((r) => (
@@ -393,7 +392,7 @@ function GoesToHead({ teamId }: { teamId: string }) {
   const pending = items.filter((i) => i.status === 'PENDING').length;
   return (
     <section id="team-head" className="card scroll-mt-4" aria-label="Goes to head">
-      <SectionHead title="Goes to head" count={pending} hint="Decisions and support asked of the R&D head" />
+      <SectionHead title="Goes to head" count={pending} />
       <ul>
         {items.length === 0 && <li className="px-4 py-6 text-center text-ink-2">Nothing waiting on the head.</li>}
         {items.map((i) => (
@@ -416,13 +415,10 @@ function GoesToHead({ teamId }: { teamId: string }) {
   );
 }
 
-function SectionHead({ title, count, hint }: { title: string; count?: number; hint?: string }) {
+function SectionHead({ title, count }: { title: string; count?: number }) {
   return (
     <div className="flex items-center justify-between border-b border-line px-4 py-3">
-      <div>
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        {hint && <p className="text-table text-ink-2">{hint}</p>}
-      </div>
+      <h2 className="text-[15px] font-semibold">{title}</h2>
       {count !== undefined && <span className="num text-[20px] font-medium">{count}</span>}
     </div>
   );

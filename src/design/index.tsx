@@ -223,7 +223,7 @@ const ACTION_TONE = {
   ok: { edge: 'border-l-ok', chip: 'bg-ok-soft text-ok', num: 'text-ok' },
 } as const;
 export function ActionCard({ n, title, sub, icon: Icon, tone, onClick, href, compact }: {
-  n: number; title: string; sub: ReactNode; icon: ComponentType<{ size?: string | number; 'aria-hidden'?: boolean | 'true' | 'false' }>; tone: keyof typeof ACTION_TONE;
+  n: number; title: string; sub?: ReactNode; icon: ComponentType<{ size?: string | number; 'aria-hidden'?: boolean | 'true' | 'false' }>; tone: keyof typeof ACTION_TONE;
   onClick?: () => void; href?: string; compact?: boolean;
 }) {
   const t = ACTION_TONE[tone];
@@ -234,7 +234,7 @@ export function ActionCard({ n, title, sub, icon: Icon, tone, onClick, href, com
       <span className="min-w-0 flex-1">
         <span className={clsx('ui-action-num block font-mono font-semibold', compact ? 'text-[22px] leading-7' : 'text-[30px] leading-8', n ? t.num : 'text-ink-2')}>{n}</span>
         <span className={clsx('block font-semibold', compact ? 'text-[12px] leading-4' : 'text-[14px]')}>{title}</span>
-        {!compact && <span className="block truncate text-table text-ink-2">{n ? sub : 'All clear'}</span>}
+        {!compact && (sub || !n) && <span className="block truncate text-table text-ink-2">{n ? sub : 'All clear'}</span>}
       </span>
     </>
   );

@@ -77,7 +77,7 @@ export function RequestsPage() {
     <>
       <PageHeader
         title="Requests"
-        subtitle={<>Every blocker has an address. Viewing as <b className="text-ink">{me?.name}</b> · {team(myTeam)}</>}
+        subtitle={<><b className="text-ink">{me?.name}</b> · {team(myTeam)}</>}
       />
       <div className="mb-3 flex items-center gap-2">
         <div role="tablist" className="flex rounded-input border border-line bg-surface p-0.5">
@@ -339,20 +339,16 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
   if (!isReceiver && !isRequester) {
     return card('Your move', <p className="text-table text-ink-2">
       {isOfflineTeam(st, r.toId)
-        ? <><b>{team(r.toId)}</b> does not log in. Switch persona to the requesting R&amp;D team to enter their reply.</>
-        : <>Switch persona to <b>{team(r.toId)}</b> to acknowledge or commit, or to the requester to accept.</>}
+        ? <>Entered by the requesting R&amp;D team</>
+        : <>With <b>{team(r.toId)}</b></>}
     </p>, 'border-line');
   }
 
   // Receiving department
   if (isReceiver) {
     if (r.status === 'OPEN') {
-      return card(behalf ? `Enter ${team(r.toId)}'s reply · they do not log in` : 'Your move · acknowledge', <div className="flex items-center justify-between gap-3">
-        <p className="text-table text-ink-2">
-          {behalf
-            ? <>Once {team(r.toId)} confirms it has the request (call, mail or meeting), record it here. Unacknowledged after 2 working days escalates to their lead and yours (R6).</>
-            : <>Acknowledge so {team(r.fromTeamId)} knows it has landed. Unacknowledged after 2 working days escalates (R6).</>}
-        </p>
+      return card(behalf ? `${team(r.toId)} reply` : 'Your move · acknowledge', <div className="flex items-center justify-between gap-3">
+        <p className="text-table text-ink-2">Raised <span className="num">{fmtShort(r.raisedAt)}</span></p>
         <button className={primary} onClick={() => {
           st.acknowledgeRequest(r.id);
           if (!behalf) mailRequester(`Acknowledged: ${r.title}`, `<p><b>${team(r.toId)}</b> has acknowledged <b>${r.title}</b> and will commit a date.</p>`);
@@ -360,7 +356,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
       </div>);
     }
     if (r.status === 'ACKNOWLEDGED') {
-      return card(behalf ? `Enter the date ${team(r.toId)} committed` : 'Your move · commit a date', <div className="flex items-end gap-2">
+      return card(behalf ? `${team(r.toId)} committed date` : 'Your move · commit a date', <div className="flex items-end gap-2">
         <label className="flex flex-col gap-1 text-[11px] text-ink-2">{behalf ? `${team(r.toId)} commits to` : 'Committed date'}
           <input type="date" className={cx(field, 'num')} value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
@@ -375,7 +371,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
         ? card('Commitment', <div className="flex items-center justify-between gap-3">
           <p className="text-table text-ink-2">
             Committed for <b className="num text-ink">{fmtDay(r.committedDate!)}</b>
-            {behalf ? `, agreed with ${team(r.toId)} and entered by R&D. They were emailed the date.` : r.status === 'ACCEPTED' ? ', accepted by the requester.' : ', waiting for the requester to accept.'}
+            {behalf ? ` · entered by R&D` : r.status === 'ACCEPTED' ? ' · accepted' : ' · awaiting acceptance'}
           </p>
           <div className="flex shrink-0 gap-2">
             <button className={btn} onClick={() => { setMode('move'); setDate(addWorkingDays(r.committedDate!, 3)); }}>Move commitment…</button>
@@ -448,7 +444,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
   if (r.status === 'COMMITTED') {
     return mode !== 'counter'
       ? card('Your move · accept the date', <div className="flex items-center justify-between gap-3">
-        <p className="text-table text-ink-2">{team(r.toId)} committed <b className="num text-ink">{fmtDay(r.committedDate!)}</b>. Accept it, or counter with the date you need.</p>
+        <p className="text-table text-ink-2">{team(r.toId)} committed <b className="num text-ink">{fmtDay(r.committedDate!)}</b></p>
         <div className="flex shrink-0 gap-2">
           <button className={btn} onClick={() => { setMode('counter'); setDate(r.requestedDate ?? today); }}><CornerUpLeft size={14} /> Counter</button>
           <button className={primary} onClick={() => {
