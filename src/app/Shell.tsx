@@ -4,7 +4,7 @@ import amberLogo from './amber-logo.png';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Bell, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, Mail, RotateCcw, Scale,
-  Sun, Users,
+  Settings2, Smartphone, Sun, Users,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
@@ -39,6 +39,27 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
   const navigate = useNavigate();
   const resetDemo = useStore((s) => s.resetDemo);
   const unreadMail = useStore((s) => s.emails.length);
+  const calm = useStore((s) => s.uiMode === 'calm');
+  const today = useStore((s) => s.demoToday);
+  if (calm)
+    return (
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-line bg-surface px-4">
+        <NavLink to="/tower" className="flex items-center gap-2.5 pr-2">
+          <img src={amberLogo} alt="Amber" className="h-7 w-auto" />
+          <span aria-hidden className="h-7 w-px bg-line" />
+          <span className="whitespace-nowrap text-[14px] font-semibold tracking-tight">R&amp;D Control Tower</span>
+        </NavLink>
+        <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px] text-ink-2" title="Demo date">
+          <CalendarDays size={14} aria-hidden />{fmtLong(today)}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <UiSwitch />
+          <PersonaSwitcher />
+          <Bell_ />
+          <DemoMenu script={script} onScript={onScript} />
+        </div>
+      </header>
+    );
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-line bg-surface px-4">
       <NavLink to="/tower" className="flex items-center gap-2.5 pr-2">
@@ -71,6 +92,64 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
         </button>
       </div>
     </header>
+  );
+}
+
+/** Calm mode: presenter-only controls (clock, digest, script, outbox, reset) in one menu. */
+function DemoMenu({ script, onScript }: { script: boolean; onScript: () => void }) {
+  const navigate = useNavigate();
+  const today = useStore((s) => s.demoToday);
+  const resetDemo = useStore((s) => s.resetDemo);
+  const mail = useStore((s) => s.emails.length);
+  const item = 'flex w-full items-center gap-2 rounded-input px-2 py-1.5 text-left text-[13px] hover:bg-accent-soft';
+  return (
+    <Popover.Root>
+      <Popover.Trigger className={btn} aria-label="Demo controls">
+        <Settings2 size={14} aria-hidden /> Demo <ChevronDown size={12} aria-hidden />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 w-80 rounded-card border border-line bg-surface p-2 shadow-popover">
+          <div className="mb-2 flex items-center justify-between px-2">
+            <span className="text-[11px] font-medium text-ink-2">Presenter controls</span>
+            <SimulatedTag label="Demo" />
+          </div>
+          <label className="flex items-center gap-2 px-2 py-1 text-[13px]">
+            <span className="text-ink-2">Demo date</span>
+            <input type="date" aria-label="Set demo date" value={today}
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+              className="ml-auto rounded-input border border-line px-1.5 py-0.5 text-[12px]" />
+          </label>
+          <div className="flex gap-1.5 px-2 py-1">
+            <button type="button" className={btn} onClick={() => advanceDays(1)}>+1 day</button>
+            <button type="button" className={btn} onClick={() => advanceDays(7)}>+1 week</button>
+            <button type="button" className={btn} onClick={run0830} title="Send the 08:30 digest to everyone with items due">
+              <Sun size={14} aria-hidden /> Run 08:30
+            </button>
+          </div>
+          <div className="my-1.5 h-px bg-line" />
+          <Popover.Close asChild>
+            <button type="button" className={cx(item, script && 'text-accent')} aria-pressed={script} onClick={onScript}>
+              <BookOpen size={14} aria-hidden /> {script ? 'Hide demo script' : 'Show demo script'}
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} onClick={() => navigate('/my-day?phone=1')}>
+              <Smartphone size={14} aria-hidden /> My Day in a phone frame
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} onClick={() => navigate('/outbox')}>
+              <Mail size={14} aria-hidden /> Simulated outbox <span className="num ml-auto text-[11px] text-ink-2">{mail}</span>
+            </button>
+          </Popover.Close>
+          <Popover.Close asChild>
+            <button type="button" className={item} title="Restore the 13 Oct seed state" onClick={() => { resetDemo(); navigate('/tower'); }}>
+              <RotateCcw size={14} aria-hidden /> Reset demo
+            </button>
+          </Popover.Close>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

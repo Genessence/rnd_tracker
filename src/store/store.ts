@@ -153,7 +153,7 @@ export function initialData(): AppData {
     moms: [],
     emails: [],
     notifications: [],
-    uiMode: 'classic',
+    uiMode: 'calm',
   };
 }
 

@@ -13,12 +13,12 @@ beforeEach(() => s().resetDemo());
 
 describe('store actions', () => {
   it('resetDemo restores data but keeps the chosen UI style', () => {
-    s().setUiMode('calm');
+    s().setUiMode('classic');
     s().setPersona('p-jatin-sharma');
     s().resetDemo();
-    expect(s().uiMode).toBe('calm');
+    expect(s().uiMode).toBe('classic');
     expect(s().currentPersonId).not.toBe('p-jatin-sharma');
-    s().setUiMode('classic');
+    s().setUiMode('calm');
   });
   it('moveForecast refuses without a reason, and logs a DateChange with one', () => {
     s().setPersona('p-jatin-sharma');
