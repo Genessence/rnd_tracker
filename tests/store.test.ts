@@ -12,6 +12,14 @@ const task = (id: string) => s().tasks.find((t) => t.id === id)!;
 beforeEach(() => s().resetDemo());
 
 describe('store actions', () => {
+  it('resetDemo restores data but keeps the chosen UI style', () => {
+    s().setUiMode('calm');
+    s().setPersona('p-jatin-sharma');
+    s().resetDemo();
+    expect(s().uiMode).toBe('calm');
+    expect(s().currentPersonId).not.toBe('p-jatin-sharma');
+    s().setUiMode('classic');
+  });
   it('moveForecast refuses without a reason, and logs a DateChange with one', () => {
     s().setPersona('p-jatin-sharma');
     const before = s().dateChanges.length;

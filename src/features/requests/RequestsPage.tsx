@@ -5,7 +5,7 @@ import { PackageCheck, ArrowRight, Check, CornerUpLeft, MessageSquare, X } from 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { cx, DatePair } from '../../design';
+import { button, cx, DatePair } from '../../design';
 import { leaderOf } from '../../domain/rules';
 import type { Request, RequestStatus } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtDay, fmtShort } from '../../lib/dates';
@@ -28,7 +28,7 @@ export function StatusPill({ status }: { status: RequestStatus }) {
 }
 
 type Tab = 'incoming' | 'outgoing' | 'all';
-const btn = 'inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-input border border-line bg-surface px-3 text-[12px] font-medium text-ink hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-line disabled:hover:text-ink';
+const btn = button();
 const primary = 'inline-flex h-8 items-center gap-1.5 rounded-input bg-accent px-3 text-[12px] font-medium text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40';
 const field = 'h-8 rounded-input border border-line bg-surface px-2 text-[12px] focus:border-accent focus:outline-none';
 

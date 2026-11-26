@@ -1,6 +1,6 @@
 // Signature components (plan section 4). Use these everywhere; no stock component kit.
 import clsx from 'clsx';
-import type { ComponentType, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react';
 import { daysBetween, fmtShort } from '../lib/dates';
 import type { Rag, StageCode } from '../domain/types';
 
@@ -179,7 +179,7 @@ export function KpiTile({ label, value, delta, goodWhen = 'down', spark, tone = 
     >
       <span className="text-[12px] font-medium uppercase tracking-wide text-ink-2">{label}</span>
       <span className="flex items-end justify-between gap-3">
-        <span className={clsx('font-mono text-kpi font-medium tabular-nums', TONE[tone])}>{value}</span>
+        <span className={clsx('ui-kpi-value font-mono text-kpi font-medium tabular-nums', TONE[tone])}>{value}</span>
         {spark && <Sparkline values={spark} />}
       </span>
       {(delta !== undefined || hint) && (
@@ -223,16 +223,60 @@ export function ActionCard({ n, title, sub, icon: Icon, tone, onClick, href, com
   onClick?: () => void; href?: string; compact?: boolean;
 }) {
   const t = ACTION_TONE[tone];
-  const cls = clsx('card flex min-w-0 items-start gap-3 border-l-4 text-left transition hover:-translate-y-px hover:shadow-popover', compact ? 'px-3 py-2.5' : 'px-4 py-3.5', t.edge, !n && 'opacity-55');
+  const cls = clsx('ui-action card flex min-w-0 items-start gap-3 border-l-4 text-left transition hover:-translate-y-px hover:shadow-popover', compact ? 'px-3 py-2.5' : 'px-4 py-3.5', t.edge, !n && 'opacity-55');
   const body = (
     <>
-      {!compact && <span className={clsx('grid h-10 w-10 shrink-0 place-items-center rounded-full', t.chip)}><Icon size={20} aria-hidden /></span>}
+      {!compact && <span className={clsx('ui-action-icon grid h-10 w-10 shrink-0 place-items-center rounded-full', t.chip)}><Icon size={20} aria-hidden /></span>}
       <span className="min-w-0 flex-1">
-        <span className={clsx('block font-mono font-semibold', compact ? 'text-[22px] leading-7' : 'text-[30px] leading-8', n ? t.num : 'text-ink-2')}>{n}</span>
+        <span className={clsx('ui-action-num block font-mono font-semibold', compact ? 'text-[22px] leading-7' : 'text-[30px] leading-8', n ? t.num : 'text-ink-2')}>{n}</span>
         <span className={clsx('block font-semibold', compact ? 'text-[12px] leading-4' : 'text-[14px]')}>{title}</span>
         {!compact && <span className="block truncate text-table text-ink-2">{n ? sub : 'All clear'}</span>}
       </span>
     </>
   );
   return href ? <a href={href} className={cls}>{body}</a> : <button type="button" onClick={onClick} disabled={!n && !href} className={cls}>{body}</button>;
+}
+
+// ---- Button ------------------------------------------------------------------------------------------------
+const BTN = {
+  default: 'border border-line bg-surface text-ink hover:border-accent hover:text-accent disabled:hover:border-line disabled:hover:text-ink',
+  primary: 'bg-accent text-surface hover:brightness-110',
+  subtle: 'text-ink-2 hover:bg-canvas hover:text-ink',
+} as const;
+export type ButtonVariant = keyof typeof BTN;
+
+/** Button classes, for anything that should look like a button (button, a, NavLink). */
+export const button = (variant: ButtonVariant = 'default', className?: string) =>
+  clsx('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-input px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40', BTN[variant], className);
+
+export function Button({ variant, className, type = 'button', ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
+  return <button type={type} className={button(variant, className)} {...rest} />;
+}
+
+// ---- Lozenge -----------------------------------------------------------------------------------------------
+export type Tone = 'neutral' | 'accent' | 'ok' | 'risk' | 'late' | 'wait';
+const LOZENGE: Record<Tone, string> = {
+  neutral: 'bg-hold-soft text-ink-2', accent: 'bg-accent-soft text-accent', ok: 'bg-ok-soft text-ok',
+  risk: 'bg-risk-soft text-risk', late: 'bg-late-soft text-late', wait: 'bg-wait-soft text-wait',
+};
+
+/** Small status label: PENDING, DECIDED, OPEN. Colour from `tone`, text always visible. */
+export function Lozenge({ tone = 'neutral', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return <span className={clsx('inline-flex shrink-0 items-center rounded px-1.5 py-px text-[11px] font-medium', LOZENGE[tone], className)}>{children}</span>;
+}
+
+// ---- Panel -------------------------------------------------------------------------------------------------
+/** Card with an optional header row (title left, actions right). */
+export function Panel({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={clsx('card', className)}>
+      {(title || actions) && (
+        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          {actions && <div className="flex items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      {children}
+    </section>
+  );
 }

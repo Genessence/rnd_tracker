@@ -19,8 +19,8 @@ export default {
         hold: { DEFAULT: v('hold'), soft: v('hold-soft') },
       },
       fontFamily: {
-        sans: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+        sans: [v('font-sans')],
+        mono: [v('font-mono')],
       },
       fontSize: {
         body: ['13px', '20px'],
@@ -28,7 +28,7 @@ export default {
         title: ['20px', '28px'],
         kpi: ['28px', '32px'],
       },
-      borderRadius: { card: '10px', input: '6px' },
+      borderRadius: { card: v('r-card'), input: v('r-input') },
       maxWidth: { content: '1440px' },
       boxShadow: { popover: '0 8px 24px rgba(27, 34, 48, 0.12)' },
     },

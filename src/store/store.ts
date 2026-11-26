@@ -46,7 +46,10 @@ export interface AppData extends SeedState {
   moms: Mom[];
   emails: Email[];
   notifications: Notification[];
+  /** Visual style only; survives "Reset demo". */
+  uiMode: UiMode;
 }
+export type UiMode = 'classic' | 'calm';
 
 export interface NewTask {
   title: string;
@@ -76,6 +79,7 @@ export interface NewRequest {
 
 export interface Actions {
   resetDemo: () => void;
+  setUiMode: (mode: UiMode) => void;
   setDemoToday: (date: string) => void;
   setPersona: (personId: string) => void;
   updateSettings: (patch: Partial<Settings>) => void;
@@ -149,6 +153,7 @@ export function initialData(): AppData {
     moms: [],
     emails: [],
     notifications: [],
+    uiMode: 'classic',
   };
 }
 
@@ -213,7 +218,8 @@ export const useStore = create<Store>()(
       return {
         ...initialData(),
 
-        resetDemo: () => set(initialData()),
+        resetDemo: () => set((s) => ({ ...initialData(), uiMode: s.uiMode })),
+        setUiMode: (uiMode) => set({ uiMode }),
         setDemoToday: (date) => set({ demoToday: date }),
         setPersona: (personId) => set({ currentPersonId: personId }),
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),

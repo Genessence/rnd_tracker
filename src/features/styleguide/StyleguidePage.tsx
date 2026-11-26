@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { DatePair, KpiTile, RagDot, SimulatedTag, StageRail, WaitingChip } from '../../design';
+import { Button, DatePair, KpiTile, Lozenge, Panel, RagDot, SimulatedTag, StageRail, WaitingChip } from '../../design';
+import { useStore } from '../../store/store';
 import type { StageCode } from '../../domain/types';
 
 const TOKENS = ['canvas', 'surface', 'line', 'ink', 'ink-2', 'accent', 'accent-soft', 'ok', 'risk', 'late', 'wait', 'hold'];
@@ -110,6 +111,19 @@ export function StyleguidePage() {
         <Row label="default"><span>Join on Teams</span><SimulatedTag /></Row>
         <Row label="custom"><span>Upload to AQMS</span><SimulatedTag label="Simulated AQMS" /></Row>
       </Section>
+
+      <Section title="Primitives">
+        <Row label="Button"><Button>Default</Button><Button variant="primary">Primary</Button><Button variant="subtle">Subtle</Button><Button disabled>Disabled</Button></Row>
+        <Row label="Lozenge">{(['neutral', 'accent', 'ok', 'risk', 'late', 'wait'] as const).map((t) => <Lozenge key={t} tone={t}>{t}</Lozenge>)}</Row>
+        <Row label="Panel"><Panel title="Panel title" actions={<Button variant="subtle">Action</Button>} className="w-80"><p className="px-4 py-3 text-ink-2">Body content.</p></Panel></Row>
+        <Row label="Interface style"><UiToggle /></Row>
+      </Section>
     </main>
   );
+}
+
+function UiToggle() {
+  const mode = useStore((s) => s.uiMode);
+  const setMode = useStore((s) => s.setUiMode);
+  return <Button onClick={() => setMode(mode === 'calm' ? 'classic' : 'calm')}>Now {mode}: switch to {mode === 'calm' ? 'classic' : 'calm'}</Button>;
 }

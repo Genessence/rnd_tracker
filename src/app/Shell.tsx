@@ -8,14 +8,14 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { cx, SimulatedTag } from '../design';
+import { button, cx, SimulatedTag } from '../design';
 import { fmtLong } from '../lib/dates';
 import { advanceDays, run0830, setDate } from '../sim/clock';
 import { useStore } from '../store/store';
 import { DemoScriptPanel } from './DemoScript';
 import { initials, PERSONAS } from './personas';
 
-const btn = 'inline-flex h-8 items-center gap-1.5 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium text-ink hover:border-accent hover:text-accent';
+const btn = button('default', 'px-2.5');
 
 export function Shell() {
   const [script, setScript] = useState(false);
@@ -45,7 +45,7 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
         <img src={amberLogo} alt="Amber" className="h-7 w-auto" />
         <span aria-hidden className="h-7 w-px bg-line" />
         <span className="leading-tight">
-          <span className="block text-[14px] font-semibold tracking-tight">R&amp;D Control Tower</span>
+          <span className="block whitespace-nowrap text-[14px] font-semibold tracking-tight">R&amp;D Control Tower</span>
           <span className="block text-[11px] text-ink-2">Amber · R&amp;D</span>
         </span>
       </NavLink>
@@ -54,6 +54,7 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
         <button type="button" className={cx(btn, script && 'border-accent bg-accent-soft text-accent')} aria-pressed={script} onClick={onScript}>
           <BookOpen size={14} aria-hidden /> Demo script
         </button>
+        <UiSwitch />
         <PersonaSwitcher />
         <Bell_ />
         <NavLink to="/outbox" className={({ isActive }) => cx(btn, isActive && 'border-accent text-accent')} title="Simulated Outbox">
@@ -73,12 +74,34 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
   );
 }
 
+/** Classic "drawing office" look vs the calm, issue-tracker look. Visual only; data is untouched. */
+function UiSwitch() {
+  const mode = useStore((s) => s.uiMode);
+  const setMode = useStore((s) => s.setUiMode);
+  return (
+    <div role="radiogroup" aria-label="Interface style" className="flex h-8 rounded-input border border-line bg-canvas p-0.5">
+      {(['classic', 'calm'] as const).map((m) => (
+        <button
+          key={m}
+          type="button"
+          role="radio"
+          aria-checked={mode === m}
+          onClick={() => setMode(m)}
+          className={cx('rounded-input px-2.5 text-[12px] font-medium capitalize', mode === m ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink')}
+        >
+          {m}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Clock() {
   const today = useStore((s) => s.demoToday);
   return (
     <div className="flex items-center gap-1.5 rounded-card border border-line bg-canvas py-1 pl-3 pr-1">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-ink-2">Demo clock</span>
-      <label className="relative ml-1 flex items-center gap-1.5 font-mono text-[13px] font-medium">
+      <span className="whitespace-nowrap text-[11px] font-medium uppercase tracking-wide text-ink-2">Demo clock</span>
+      <label className="relative ml-1 flex items-center gap-1.5 whitespace-nowrap font-mono text-[13px] font-medium">
         <CalendarDays size={14} className="text-accent" aria-hidden />
         {fmtLong(today)}
         <input
@@ -207,6 +230,27 @@ function Rail() {
     { to: '/ledger', label: 'Delay ledger', short: 'Ledger', icon: <Scale size={18} /> },
     { to: '/outbox', label: 'Outbox', icon: <Mail size={18} /> },
   ];
+  const calm = useStore((s) => s.uiMode === 'calm');
+  if (calm)
+    return (
+      <nav aria-label="Main" className="sticky top-14 flex h-[calc(100vh-3.5rem)] w-[220px] shrink-0 flex-col gap-0.5 border-r border-line bg-surface px-3 py-4">
+        <span className="px-2 pb-2 text-[11px] font-semibold text-ink-2">R&amp;D workspace</span>
+        {items.map((i) => (
+          <NavLink
+            key={i.label}
+            to={i.to}
+            className={({ isActive }) => cx(
+              'flex h-8 items-center gap-2.5 rounded-input px-2 text-[13px]',
+              isActive ? 'bg-accent-soft font-medium text-accent' : 'text-ink hover:bg-canvas',
+            )}
+          >
+            <span aria-hidden className="[&>svg]:h-4 [&>svg]:w-4">{i.icon}</span>
+            {i.label}
+          </NavLink>
+        ))}
+        <div className="mt-auto px-2"><SimulatedTag label="Demo" /></div>
+      </nav>
+    );
   return (
     <nav aria-label="Main" className="sticky top-14 flex h-[calc(100vh-3.5rem)] w-[72px] shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
       {items.map((i) => (

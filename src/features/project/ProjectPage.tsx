@@ -4,7 +4,7 @@ import { ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronRight, ExternalLink
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { cx, DatePair, RagDot, StageRail, WaitingChip } from '../../design';
+import { button, cx, DatePair, Lozenge, RagDot, StageRail, WaitingChip } from '../../design';
 import { template } from '../../domain/seed';
 import { gateChecklist, nextStage, readiness } from '../../domain/gate';
 import { daysLostByReason } from '../../domain/ledger';
@@ -15,7 +15,7 @@ import { useStore } from '../../store/store';
 import { StatusPill } from '../requests/RequestsPage';
 import { AddTaskButton, useLeadTeam } from './LeadActions';
 
-const btn = 'inline-flex h-8 items-center gap-1.5 rounded-input border border-line bg-surface px-3 text-[12px] font-medium text-ink hover:border-accent hover:text-accent';
+const btn = button();
 
 export function ProjectPage() {
   const { id = '' } = useParams();
@@ -412,9 +412,9 @@ function GatePanel({ project: p }: { project: Project }) {
             {[...history].reverse().map((d) => (
               <li key={d.id} className="text-table">
                 <span className="font-medium">{STAGE_NAME[d.stage ?? ''] ?? d.stage} gate</span> · <span className="num text-ink-2">{fmtShort(d.raisedOn)}</span>
-                <span className={cx('ml-1.5 rounded px-1.5 py-px text-[11px] font-medium', d.status === 'PENDING' ? 'bg-risk-soft text-risk' : d.status === 'DECIDED' ? 'bg-ok-soft text-ok' : 'bg-late-soft text-late')}>
+                <Lozenge className="ml-1.5" tone={d.status === 'PENDING' ? 'risk' : d.status === 'DECIDED' ? 'ok' : 'late'}>
                   {d.status === 'PENDING' ? 'Pending' : d.status === 'DECIDED' ? 'Go' : 'Hold'}
-                </span>
+                </Lozenge>
                 {d.outcome && <div className="text-[11px] text-ink-2">“{d.outcome}”</div>}
                 {d.lessons && <pre className="mt-0.5 whitespace-pre-wrap font-mono text-[10px] leading-4 text-ink-2">{d.lessons}</pre>}
               </li>
@@ -516,13 +516,13 @@ function ProjectMeetings({ project }: { project: Project }) {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className={cx('rounded px-1.5 py-px text-[11px] font-medium', m.status === 'ENDED' ? 'bg-hold-soft text-ink-2' : 'bg-accent-soft text-accent')}>
+                <Lozenge tone={m.status === 'ENDED' ? 'neutral' : 'accent'}>
                   {m.status === 'ENDED' ? 'Ended' : 'Scheduled'}
-                </span>
+                </Lozenge>
                 {mom && (
-                  <span className={cx('rounded px-1.5 py-px text-[11px] font-medium', mom.status === 'PUBLISHED' ? 'bg-ok-soft text-ok' : 'bg-risk-soft text-risk')}>
+                  <Lozenge tone={mom.status === 'PUBLISHED' ? 'ok' : 'risk'}>
                     MOM {mom.status === 'PUBLISHED' ? 'published' : 'draft'}
-                  </span>
+                  </Lozenge>
                 )}
                 <Link to={`/meetings/${m.id}`} className={btn}><ExternalLink size={13} /> Open</Link>
               </div>

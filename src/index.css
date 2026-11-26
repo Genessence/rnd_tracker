@@ -19,3 +19,12 @@
   .card { @apply bg-surface border border-line rounded-card; }
   .num { @apply font-mono tabular-nums; }
 }
+
+/* Calm mode: quieter versions of the loud bits (see tokens.css). Hooks are ui-* classes on design components. */
+[data-ui='calm'] .uppercase { text-transform: none; letter-spacing: 0; }
+[data-ui='calm'] .ui-action { border-left-width: 1px; border-left-color: var(--line); }
+[data-ui='calm'] .ui-action:hover { transform: none; box-shadow: none; border-color: var(--accent); }
+[data-ui='calm'] .ui-action-icon { display: none; }
+[data-ui='calm'] .ui-action-num { font-size: 22px; line-height: 28px; }
+[data-ui='calm'] .ui-kpi-value { font-size: 22px; line-height: 28px; font-weight: 600; }
+[data-ui='calm'] .shadow-popover { box-shadow: 0 4px 12px rgba(23, 33, 51, 0.14); }

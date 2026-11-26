@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const ROUTES = ['/styleguide', '/debug'];
+const ROUTES = ['/styleguide', '/debug', '/tower'];
 
 for (const route of ROUTES) {
   test(`renders #${route} without console errors`, async ({ page }) => {

@@ -4,7 +4,7 @@ import { CalendarPlus, ChevronLeft, ChevronRight, Repeat, Video, X } from 'lucid
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { cx, SimulatedTag } from '../../design';
+import { button, cx, SimulatedTag } from '../../design';
 import { leaderOf, headId } from '../../domain/rules';
 import { RAIL_STAGES, type Meeting, type StageCode } from '../../domain/types';
 import { addDays, daysBetween, fmtDay, fmtShort, weekStart } from '../../lib/dates';
@@ -12,8 +12,8 @@ import { meetingDate, meetingTime, scheduleMeeting } from '../../sim/teams';
 import { isRequestLive } from '../../store/selectors';
 import { useStore } from '../../store/store';
 
-export const btn = 'inline-flex h-8 items-center gap-1.5 rounded-input border border-line bg-surface px-3 text-[12px] font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-40';
-export const btnPrimary = 'inline-flex h-8 items-center gap-1.5 rounded-input bg-accent px-3 text-[12px] font-medium text-surface hover:brightness-110 disabled:opacity-40';
+export const btn = button();
+export const btnPrimary = button('primary');
 export const STAGE_LABEL: Record<string, string> = { CE: 'CE', PROTO: 'Proto', DV: 'DV', PP: 'PP', MP: 'MP' };
 
 /** Does meeting m occur on day d (weekly meetings repeat on the same weekday)? */

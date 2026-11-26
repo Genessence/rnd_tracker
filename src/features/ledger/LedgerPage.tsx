@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { PageHeader } from '../../app/Shell';
-import { cx, KpiTile } from '../../design';
+import { cx, KpiTile, Lozenge } from '../../design';
 import { daysLostByDepartment, daysLostByReason, deliveryScorecard, type Bucket } from '../../domain/ledger';
 import type { DateChange } from '../../domain/types';
 import { DEFAULT_DEMO_TODAY, daysBetween, fmtShort } from '../../lib/dates';
@@ -227,9 +227,9 @@ function BookedToMyTeam() {
               <span className="num w-12 shrink-0 font-medium text-late">+{daysBetween(c.from, c.to)}d</span>
               <span className="min-w-0 flex-1 truncate">{what(c)} <span className="text-ink-2">· {reason(c.reasonCode)} · by {by(c.byId)} · {fmtShort(c.at)}</span></span>
               {c.dispute ? (
-                <span className={cx('shrink-0 rounded px-1.5 py-px text-[11px] font-medium', c.dispute.status === 'OPEN' ? 'bg-risk-soft text-risk' : c.dispute.status === 'UPHELD' ? 'bg-ok-soft text-ok' : 'bg-late-soft text-late')}>
+                <Lozenge tone={c.dispute.status === 'OPEN' ? 'risk' : c.dispute.status === 'UPHELD' ? 'ok' : 'late'}>
                   {c.dispute.status === 'OPEN' ? 'Disputed · with head' : c.dispute.status === 'UPHELD' ? 'Dispute upheld' : 'Dispute rejected'}
-                </span>
+                </Lozenge>
               ) : open !== c.id && <button type="button" className="shrink-0 text-[12px] font-medium text-accent hover:underline" onClick={() => { setOpen(c.id); setNote(''); }}>Dispute</button>}
             </div>
             {open === c.id && !c.dispute && (

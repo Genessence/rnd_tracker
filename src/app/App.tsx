@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { StyleguidePage } from '../features/styleguide/StyleguidePage';
 import { DebugPage } from '../features/debug/DebugPage';
@@ -21,6 +22,8 @@ function Home() {
 }
 
 export function App() {
+  const uiMode = useStore((s) => s.uiMode);
+  useEffect(() => { document.documentElement.dataset.ui = uiMode; }, [uiMode]);
   return (
     <HashRouter>
       <Routes>

@@ -18,4 +18,35 @@
   --late-soft: #f9e5e3;
   --wait-soft: #eeeafb;
   --hold-soft: #eeeff1;
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --r-card: 10px;
+  --r-input: 6px;
+}
+
+/* "Calm" UI (issue-tracker style): cool greys, one blue accent, small radii, system font.
+   Same token names, so every screen follows without per-page changes. */
+:root[data-ui='calm'] {
+  --canvas: #f4f5f7;
+  --surface: #ffffff;
+  --line: #dcdfe4;
+  --ink: #172133;
+  --ink-2: #5a6577;
+  --accent: #2557b8;
+  --accent-soft: #e7eefb;
+  --ok: #1f7a4a;
+  --risk: #a35f00;
+  --late: #c0352b;
+  --wait: #5e4db2;
+  --hold: #7d8796;
+  --ok-soft: #e3f2e9;
+  --risk-soft: #fcf1dc;
+  --late-soft: #fbe8e6;
+  --wait-soft: #eeebf9;
+  --hold-soft: #eceef1;
+  --font-sans: -apple-system, 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', sans-serif;
+  /* numbers stay aligned with tabular figures; no typewriter look */
+  --font-mono: var(--font-sans);
+  --r-card: 4px;
+  --r-input: 3px;
 }
