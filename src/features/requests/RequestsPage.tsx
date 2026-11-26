@@ -13,6 +13,7 @@ import { sendEmail } from '../../sim/mailer';
 import { notify } from '../../sim/notifications';
 import { shortTeam } from '../../store/selectors';
 import { useStore } from '../../store/store';
+import { toast } from '../../store/toast';
 
 export const STATUS_TONE: Record<RequestStatus, string> = {
   OPEN: 'bg-late-soft text-late',
@@ -351,6 +352,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
         <p className="text-table text-ink-2">Raised <span className="num">{fmtShort(r.raisedAt)}</span></p>
         <button className={primary} onClick={() => {
           st.acknowledgeRequest(r.id);
+          toast(`Acknowledged: ${r.title}`);
           if (!behalf) mailRequester(`Acknowledged: ${r.title}`, `<p><b>${team(r.toId)}</b> has acknowledged <b>${r.title}</b> and will commit a date.</p>`);
         }}><Check size={14} /> {behalf ? `${team(r.toId)} acknowledged` : 'Acknowledge'}</button>
       </div>);
@@ -360,8 +362,8 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
         <label className="flex flex-col gap-1 text-[11px] text-ink-2">{behalf ? `${team(r.toId)} commits to` : 'Committed date'}
           <input type="date" className={cx(field, 'num')} value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
-        <span className="pb-2 text-table text-ink-2">{date && fmtDay(date)}{r.plannedTatDays ? ` · TAT ${r.plannedTatDays}d` : ''}</span>
-        <button className={cx(primary, 'ml-auto')} disabled={!date} onClick={() => st.commitRequest(r.id, date)}>
+        <QuickDates base={today} value={date} onPick={setDate} extra={r.requestedDate ? [['Needed by', r.requestedDate]] : []} />
+        <button className={cx(primary, 'ml-auto')} disabled={!date} onClick={() => st.commitRequest(r.id, date) && toast(`Committed ${fmtShort(date)}: ${r.title}`)}>
           Commit {date ? fmtShort(date) : ''}
         </button>
       </div>);
@@ -375,7 +377,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
           </p>
           <div className="flex shrink-0 gap-2">
             <button className={btn} onClick={() => { setMode('move'); setDate(addWorkingDays(r.committedDate!, 3)); }}>Move commitment…</button>
-            <button className={primary} onClick={() => st.deliverRequest(r.id)}><PackageCheck size={14} /> Mark delivered</button>
+            <button className={primary} onClick={() => { st.deliverRequest(r.id); toast(`Delivered: ${r.title}`); }}><PackageCheck size={14} /> Mark delivered</button>
           </div>
         </div>, 'border-line')
         : card('Move commitment · a reason is required', <div className="space-y-2">
@@ -383,12 +385,16 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
             <label className="flex flex-col gap-1 text-[11px] text-ink-2">New date
               <input type="date" className={cx(field, 'num')} value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
-            <label className="flex flex-col gap-1 text-[11px] text-ink-2">Reason
-              <select className={field} value={reason} onChange={(e) => setReason(e.target.value)}>
-                <option value="">Choose a reason…</option>
-                {reasonCodes.filter((c) => !c.system).map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
-              </select>
-            </label>
+            <div className="col-span-2 flex flex-col gap-1 text-[11px] text-ink-2">Reason
+              <div role="group" aria-label="Reason" className="flex flex-wrap gap-1.5">
+                {reasonCodes.filter((c) => !c.system).map((c) => (
+                  <button key={c.code} type="button" aria-pressed={reason === c.code} onClick={() => setReason(c.code)}
+                    className={cx('rounded-full border px-2.5 py-1 text-[12px]', reason === c.code ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line text-ink hover:border-ink-2')}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="flex flex-col gap-1 text-[11px] text-ink-2">Days lost are booked to
               <select className={field} value={blame} onChange={(e) => setBlame(e.target.value)}>
                 <option value="">Choose a department…</option>
@@ -409,7 +415,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
               <button
                 className={primary}
                 disabled={!date || !reason || !blame || date === r.committedDate}
-                onClick={() => { if (st.commitRequest(r.id, date, reason, note || undefined, blame)) { setMode('none'); setReason(''); setBlame(''); setNote(''); } }}
+                onClick={() => { if (st.commitRequest(r.id, date, reason, note || undefined, blame)) { toast(`Moved to ${fmtShort(date)}: ${r.title}`); setMode('none'); setReason(''); setBlame(''); setNote(''); } }}
               >Move to {date ? fmtShort(date) : '…'}</button>
             </div>
           </div>
@@ -426,7 +432,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
           <p className="text-table text-ink-2">{summary}.</p>
           <div className="flex shrink-0 gap-2">
             <button className={btn} onClick={() => setMode('counter')}><CornerUpLeft size={14} /> Not received</button>
-            <button className={primary} onClick={() => st.confirmDelivery(r.id, true)}><Check size={14} /> Confirm received</button>
+            <button className={primary} onClick={() => { st.confirmDelivery(r.id, true); toast(`Received: ${r.title}`); }}><Check size={14} /> Confirm received</button>
           </div>
         </div>)
         : card('Not received', <div className="flex items-end gap-2">
@@ -449,6 +455,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
           <button className={btn} onClick={() => { setMode('counter'); setDate(r.requestedDate ?? today); }}><CornerUpLeft size={14} /> Counter</button>
           <button className={primary} onClick={() => {
             st.acceptRequest(r.id);
+            toast(`Accepted ${fmtShort(r.committedDate!)}: ${r.title}`);
             mailReceiver(`Accepted: ${r.title} by ${r.committedDate}`, `<p>${team(r.fromTeamId)} accepted your commitment of <b>${r.committedDate}</b> for <b>${r.title}</b>.</p>`);
           }}><Check size={14} /> Accept</button>
         </div>
@@ -463,6 +470,7 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
         <button className={btn} onClick={() => setMode('none')}>Cancel</button>
         <button className={primary} disabled={!date || !note.trim()} onClick={() => {
           st.counterRequest(r.id, date, note);
+          toast(`Counter sent: ${fmtShort(date)}`);
           mailReceiver(`Counter-proposal: ${r.title} needed by ${date}`, `<p>${team(r.fromTeamId)} needs <b>${r.title}</b> by <b>${date}</b>: ${note}</p>`);
           setMode('none'); setNote('');
         }}>Send</button>
@@ -473,6 +481,21 @@ function Actions({ r, isReceiver, isRequester, behalf, today, reasonCodes }: {
     {waiting ? <>Waiting for <b className="text-wait">{team(r.toId)}</b> to {waiting}.</>
       : <>Agreed for <b className="num text-ink">{r.committedDate ? fmtDay(r.committedDate) : '–'}</b>.</>}
   </p>, 'border-line');
+}
+
+/** One-tap dates next to the date input: +3 working days, +1 week, +2 weeks, or a known date. */
+function QuickDates({ base, value, onPick, extra = [] }: { base: string; value: string; onPick: (d: string) => void; extra?: [string, string][] }) {
+  const opts: [string, string][] = [...extra, ['+3d', addWorkingDays(base, 3)], ['+1w', addWorkingDays(base, 5)], ['+2w', addWorkingDays(base, 10)]];
+  return (
+    <div className="flex flex-wrap gap-1 pb-1.5">
+      {opts.map(([label, d]) => (
+        <button key={label} type="button" onClick={() => onPick(d)} title={fmtDay(d)}
+          className={cx('rounded-full border px-2 py-0.5 text-[11px]', value === d ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink-2 hover:text-ink')}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function Comments({ r }: { r: Request }) {

@@ -4,7 +4,7 @@ import amberLogo from './amber-logo.png';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Bell, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, Mail, RotateCcw, Scale,
-  Ban, Settings2, Smartphone, Sun, Users, X,
+  Ban, Search, Settings2, Smartphone, Sun, Users, X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
@@ -14,6 +14,7 @@ import { advanceDays, run0830, setDate } from '../sim/clock';
 import { useStore } from '../store/store';
 import { canSeeLedger } from '../domain/access';
 import { dismiss, useToast } from '../store/toast';
+import { CommandPalette, openPalette } from './CommandPalette';
 import { DemoScriptPanel } from './DemoScript';
 import { initials, PERSONAS } from './personas';
 
@@ -34,6 +35,7 @@ export function Shell() {
         </main>
       </div>
       <Toasts />
+      <CommandPalette />
     </div>
   );
 }
@@ -73,6 +75,7 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
           <CalendarDays size={14} aria-hidden />{fmtLong(today)}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          <SearchButton />
           <UiSwitch />
           <PersonaSwitcher />
           <Bell_ />
@@ -86,12 +89,13 @@ function TopBar({ script, onScript }: { script: boolean; onScript: () => void })
         <img src={amberLogo} alt="Amber" className="h-7 w-auto" />
         <span aria-hidden className="h-7 w-px bg-line" />
         <span className="leading-tight">
-          <span className="block whitespace-nowrap text-[14px] font-semibold tracking-tight">R&amp;D Control Tower</span>
+          <span className="block text-[14px] font-semibold tracking-tight">R&amp;D Control Tower</span>
           <span className="block text-[11px] text-ink-2">Amber · R&amp;D</span>
         </span>
       </NavLink>
       <Clock />
       <div className="ml-auto flex items-center gap-2">
+        <SearchButton compact />
         <button type="button" className={cx(btn, script && 'border-accent bg-accent-soft text-accent')} aria-pressed={script} onClick={onScript}>
           <BookOpen size={14} aria-hidden /> Demo script
         </button>
@@ -170,6 +174,16 @@ function DemoMenu({ script, onScript }: { script: boolean; onScript: () => void 
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+function SearchButton({ compact = false }: { compact?: boolean }) {
+  return (
+    <button type="button" onClick={openPalette} title="Search (Ctrl+K)" aria-label="Search (Ctrl+K)"
+      className={cx(btn, compact ? 'w-8 justify-center px-0' : 'w-44 justify-between text-ink-2')}>
+      <span className="flex items-center gap-1.5"><Search size={14} aria-hidden />{!compact && ' Search'}</span>
+      {!compact && <kbd className="rounded border border-line px-1 font-mono text-[10px]">Ctrl K</kbd>}
+    </button>
   );
 }
 

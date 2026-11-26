@@ -434,7 +434,7 @@ function GatePanel({ project: p }: { project: Project }) {
                   <span className="block text-[11px] text-ink-2">{name(a.ownerId)} · {a.kind}{a.dependencyTeam ? ` · with ${shortTeam(s.teams.find((t) => t.id === a.dependencyTeam)?.name ?? a.dependencyTeam)}` : ''}</span>
                 </span>
                 <span className={cx('num shrink-0 text-[12px]', late ? 'text-late' : 'text-ink-2')}>{done ? `done ${fmtShort(a.actualEnd ?? a.forecastEnd)}` : `due ${fmtShort(a.forecastEnd)}`}</span>
-                {canAct && !done && <button type="button" className="shrink-0 text-[12px] font-medium text-ok hover:underline" onClick={() => s.completeTask(`${p.id}:${a.activityId}`)}>Mark done</button>}
+                {canAct && !done && <button type="button" className="shrink-0 text-[12px] font-medium text-ok hover:underline" onClick={() => { s.completeTask(`${p.id}:${a.activityId}`); toast(`Done: ${a.sNo} ${a.name}`); }}>Mark done</button>}
               </li>
             );
           })}

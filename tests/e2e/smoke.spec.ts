@@ -38,3 +38,12 @@ test('date change inside the milestone: engineer asks, team lead approves, head 
   await as('R&D head');
   await expect(page.getByText('Fixture rework')).toHaveCount(0);
 });
+
+test('Ctrl+K finds a project and opens it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/tower');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('textbox', { name: 'Search' }).fill('MHI 2028');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/projects\/prj-rac-01/);
+});
