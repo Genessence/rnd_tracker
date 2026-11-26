@@ -34,9 +34,9 @@ export function countTasks(tasks: Task[], today: string, teamId?: string): Count
 export const projectsAtRed = (projects: Project[], teamId?: string) =>
   projects.filter((p) => p.rag === 'red' && (!teamId || p.teamId === teamId)).length;
 
-/** Derived "needs head": pending decisions + open tasks waiting on the head. */
+/** Derived "needs head": pending decisions routed to the head + open tasks waiting on the head. */
 export const needsHead = (tasks: Task[], decisions: Decision[], teamId?: string) =>
-  decisions.filter((d) => d.status === 'PENDING' && (!teamId || d.teamId === teamId)).length +
+  decisions.filter((d) => d.status === 'PENDING' && !d.approverId && (!teamId || d.teamId === teamId)).length +
   tasks.filter((t) => isWaitingOnHead(t) && (!teamId || t.teamId === teamId)).length;
 
 /**

@@ -14,3 +14,27 @@ for (const route of ROUTES) {
     expect(errors).toEqual([]);
   });
 }
+
+test('date change inside the milestone: engineer asks, team lead approves, head never sees it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const as = async (label: string) => {
+    await page.getByRole('button', { name: 'Switch persona' }).click();
+    await page.getByRole('menuitem', { name: new RegExp(label) }).click();
+  };
+  await page.goto('/#/tower');
+  await as('RAC engineer');
+  await page.goto('/#/my-day');
+  await page.getByRole('button', { name: /Waiting on/ }).nth(3).click();
+  await page.getByRole('tab', { name: 'Head / TL' }).click();
+  await page.getByRole('button', { name: /Date extension/ }).click();
+  await expect(page.getByText(/Goes to your team lead/)).toBeVisible();
+  await page.locator('textarea').fill('Fixture rework');
+  await page.getByRole('button', { name: /^Send to team lead/ }).click();
+  await as('RAC team leader');
+  await page.goto('/#/my-day');
+  await page.getByRole('button', { name: /^Approve 20 Oct/ }).click();
+  await page.getByRole('button', { name: /^Approve|Confirm/ }).last().click();
+  await expect(page.getByText('Fixture rework')).toHaveCount(0);
+  await as('R&D head');
+  await expect(page.getByText('Fixture rework')).toHaveCount(0);
+});

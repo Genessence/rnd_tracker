@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../src/store/store';
 import { selectCounts, selectExceptions, selectHeadInbox, selectMyActivities } from '../src/store/selectors';
 import { daysLostByDepartment } from '../src/domain/ledger';
+import { needsHead } from '../src/domain/metrics';
 import { addDays } from '../src/lib/dates';
 
 const s = () => useStore.getState();
@@ -97,6 +98,16 @@ describe('store actions', () => {
     expect(s().decideException(ex, 'DECIDE', '')).toBe(true);
     expect(task('tsk-004')).toMatchObject({ forecastDate: '2026-10-27', committedDate: '2026-10-27' });
     expect(s().dateChanges.at(-1)).toMatchObject({ field: 'committed', reasonCode: 'TL_APPROVED_EXTENSION' });
+  });
+
+  it('TL-routed extensions do not count as "needs head"; head self-approval is logged as the head', () => {
+    const before = needsHead(s().tasks, s().decisions);
+    s().setPersona('p-jatin-sharma');
+    s().raiseAsk({ kind: 'DATE_EXTENSION', title: 'Grill lock', ask: 'Vendor late', taskId: 'tsk-004', proposedDate: '2026-10-27' });
+    expect(needsHead(s().tasks, s().decisions)).toBe(before);
+    s().setPersona('p-mahender');
+    s().raiseAsk({ kind: 'DATE_EXTENSION', title: 'Software validation', ask: 'Build late', taskId: 'tsk-011', proposedDate: '2026-11-05' });
+    expect(s().dateChanges.at(-1)).toMatchObject({ field: 'committed', reasonCode: 'HEAD_APPROVED_EXTENSION' });
   });
 
   it('team lead changing a date within the rules is approved on the spot', () => {

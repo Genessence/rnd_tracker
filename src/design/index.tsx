@@ -60,7 +60,7 @@ export function StageRail({ stage, onHold = false, size = 'md', className }: Sta
         );
       })}
       {offRail && <span className="ml-1 rounded-input border border-line px-1.5 font-mono text-[11px] text-ink-2">{offRail}</span>}
-      {held && !sm && <span className="ml-1 font-mono text-[11px] text-hold">ON HOLD</span>}
+      {held && !sm && <span className="ml-1 font-mono text-[11px] text-ink-2">ON HOLD</span>}
     </div>
   );
 }
@@ -262,7 +262,7 @@ const LOZENGE: Record<Tone, string> = {
 
 /** Small status label: PENDING, DECIDED, OPEN. Colour from `tone`, text always visible. */
 export function Lozenge({ tone = 'neutral', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={clsx('inline-flex shrink-0 items-center rounded px-1.5 py-px text-[11px] font-medium', LOZENGE[tone], className)}>{children}</span>;
+  return <span className={clsx('inline-flex shrink-0 items-center rounded-input px-1.5 py-px text-[11px] font-medium', LOZENGE[tone], className)}>{children}</span>;
 }
 
 // ---- Panel -------------------------------------------------------------------------------------------------

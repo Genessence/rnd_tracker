@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { buildInitialState, template, type SeedState } from '../domain/seed';
-import { cascadePlan, dateChangeApprover, headId, isOfflineTeam, leaderOf, propagateRequestDate } from '../domain/rules';
+import { cascadePlan, dateChangeApprover, headId, leaderOf, propagateRequestDate, recordsOnBehalf } from '../domain/rules';
 import { applyProgress, instantiatePlan, scheduleTemplate } from '../domain/scheduler';
 import { advanceStage, gateChecklist, nextStage } from '../domain/gate';
 import { liveRag } from '../domain/metrics';
@@ -218,11 +218,7 @@ export const useStore = create<Store>()(
         set((st) => ({ dateChanges: [...st.dateChanges, c1, c2] }));
       };
       /** True when I record a request step for a department that does not log in (client Q17). */
-      const onBehalf = (r: Request) => {
-        const s = get();
-        const team = s.people.find((p) => p.id === s.currentPersonId)?.teamId;
-        return isOfflineTeam(s, r.toId) && team !== r.toId && leaderOf(s, r.toId) !== s.currentPersonId;
-      };
+      const onBehalf = (r: Request) => recordsOnBehalf(get(), r, get().currentPersonId);
       const behalfNote = (r: Request) => `entered by R&D for ${get().teams.find((t) => t.id === r.toId)?.name ?? r.toId}`;
 
       const runPropagation = (requestId: string) => {
@@ -512,9 +508,10 @@ export const useStore = create<Store>()(
           const approver = kind === 'DATE_EXTENSION' ? dateChangeApprover(s, task, proposedDate) : head;
           set((st) => ({ decisions: [...st.decisions, { id, teamId: task?.teamId ?? me.teamId, title, ask, raisedById: me.id, kind, status: 'PENDING', raisedOn: st.demoToday, taskId, proposedDate, projectId, stage, approverId: approver === head ? undefined : approver }] }));
           if (approver === me.id && task && proposedDate) {
-            // The team lead moving their own team's date within the rules is the approval itself (logged).
-            applyExtension(task.id, proposedDate, 'TL_APPROVED_EXTENSION', ask);
-            get().decideDecision(id, 'DECIDED', 'Approved by the team lead who raised it');
+            // The approver moving the date themselves is the approval itself (logged).
+            const byHead = approver === head;
+            applyExtension(task.id, proposedDate, byHead ? 'HEAD_APPROVED_EXTENSION' : 'TL_APPROVED_EXTENSION', ask);
+            get().decideDecision(id, 'DECIDED', `Approved by the ${byHead ? 'R&D head' : 'team lead'} who raised it`);
             return id;
           }
           if (task && approver === head) patchTask(task.id, (t) => ({ ...t, waitingOn: { kind: 'HEAD' }, lastUpdatedAt: s.demoToday }));

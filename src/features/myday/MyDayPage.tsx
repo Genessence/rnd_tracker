@@ -508,7 +508,7 @@ function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) 
     raiseAsk({ kind, title: title.trim(), ask: ask.trim(), taskId: task?.id, proposedDate: needsDate ? date : undefined });
     onDone({
       lines: self
-        ? [<><b>New date {fmtShort(date)}</b> applied: {title.trim()}</>, 'As team lead your change is the approval. It is in the delay ledger.']
+        ? [<><b>New date {fmtShort(date)}</b> applied: {title.trim()}</>, `As ${toHead ? 'R&D head' : 'team lead'} your change is the approval. It is in the delay ledger.`]
         : [<><b>{ASK_LABEL[kind]}</b> asked from the {who}: {title.trim()}</>, task && toHead ? 'The task shows ⟶ R&D head until it is answered. You will be notified.' : 'It is in their inbox now. You will be notified.'],
     });
   };
@@ -538,7 +538,7 @@ function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) 
       ) : <p className="text-table text-late">Raise a date extension from the task: Waiting on… → Head / TL.</p>)}
       {needsDate && task && (
         <p className="text-table text-ink-2">
-          {self ? 'You lead this team, so the new date applies straight away.'
+          {self ? 'You are the approver, so the new date applies straight away.'
             : toHead ? 'Goes to the R&D head: the new date passes the project milestone or the project is red.'
             : `Goes to your team lead, ${approverName}. The R&D head only sees it if it passes the milestone or the project is red.`}
         </p>

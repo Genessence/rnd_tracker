@@ -35,7 +35,7 @@
   --accent: #2557b8;
   --accent-soft: #e7eefb;
   --ok: #1f7a4a;
-  --risk: #a35f00;
+  --risk: #9a5900;
   --late: #c0352b;
   --wait: #5e4db2;
   --hold: #7d8796;
@@ -50,3 +50,4 @@
   --r-card: 4px;
   --r-input: 3px;
 }
+/* Calm drops text-transform on .uppercase (src/index.css): codes that must stay capitals are written in capitals. */

@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
 import { button, cx, DatePair } from '../../design';
-import { isOfflineTeam, leaderOf } from '../../domain/rules';
+import { isOfflineTeam, leaderOf, recordsOnBehalf } from '../../domain/rules';
 import type { Request, RequestStatus } from '../../domain/types';
 import { addWorkingDays, daysBetween, fmtDay, fmtShort } from '../../lib/dates';
 import { sendEmail } from '../../sim/mailer';
@@ -185,11 +185,10 @@ function RequestDetail({ r }: { r: Request }) {
   const me = people.find((p) => p.id === meId);
   const team = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
   const name = (id: string) => people.find((p) => p.id === id)?.name ?? id;
-  const inReceivingTeam = me?.teamId === r.toId || leaderOf(s, r.toId) === meId;
   const isRequester = r.raisedById === meId || me?.teamId === r.fromTeamId;
   // Departments outside R&D do not log in: the requesting R&D team enters their steps for them.
-  const behalf = !inReceivingTeam && isRequester && isOfflineTeam(s, r.toId);
-  const isReceiver = inReceivingTeam || behalf;
+  const behalf = recordsOnBehalf(s, r, meId);
+  const isReceiver = me?.teamId === r.toId || leaderOf(s, r.toId) === meId || behalf;
   const project = s.projects.find((p) => p.id === r.projectId);
   const task = s.tasks.find((t) => t.id === r.taskId);
   const activity = project?.plan?.find((a) => a.requestId === r.id || a.activityId === r.activityId);

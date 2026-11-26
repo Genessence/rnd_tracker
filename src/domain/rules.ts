@@ -15,6 +15,14 @@ export const isOfflineTeam = (s: Pick<DomainState, 'teams'>, teamId: string) => 
   return kind === 'cross-functional' || kind === 'external';
 };
 
+/** The requesting R&D side records the steps of a department that does not log in. */
+export function recordsOnBehalf(s: Pick<DomainState, 'teams' | 'people'>, r: Request, personId: string): boolean {
+  const me = s.people.find((p) => p.id === personId);
+  const inReceiving = me?.teamId === r.toId || leaderOf(s, r.toId) === personId;
+  const isRequester = r.raisedById === personId || me?.teamId === r.fromTeamId;
+  return !inReceiving && isRequester && isOfflineTeam(s, r.toId);
+}
+
 /**
  * Who approves a committed-date change (client Q13): the team lead; the head when the new date passes the
  * project's next milestone or the project is red. ponytail: one approver, the head replaces the lead in those

@@ -158,13 +158,12 @@ function UiSwitch() {
   const mode = useStore((s) => s.uiMode);
   const setMode = useStore((s) => s.setUiMode);
   return (
-    <div role="radiogroup" aria-label="Interface style" className="flex h-8 rounded-input border border-line bg-canvas p-0.5">
+    <div role="group" aria-label="Interface style" className="flex h-8 rounded-input border border-line bg-canvas p-0.5">
       {(['classic', 'calm'] as const).map((m) => (
         <button
           key={m}
           type="button"
-          role="radio"
-          aria-checked={mode === m}
+          aria-pressed={mode === m}
           onClick={() => setMode(m)}
           className={cx('rounded-input px-2.5 text-[12px] font-medium capitalize', mode === m ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink')}
         >
