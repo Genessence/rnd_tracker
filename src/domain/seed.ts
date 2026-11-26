@@ -63,6 +63,7 @@ export function defaultSettings(rules: EscalationRule[] = seed.escalationRules):
     r5LoadPct: p('R5', 120),
     r5WeeklyCapacity: 10,
     r6AckWorkingDays: p('R6', 2),
+    amberWithinDays: 5, // client left Q11's X blank; one review cycle of warning before red
   };
 }
 

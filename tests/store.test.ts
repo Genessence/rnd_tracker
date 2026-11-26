@@ -268,3 +268,71 @@ describe('store actions', () => {
   });
 });
 
+
+describe('questionnaire phase 2: gates, status override, roles', () => {
+  const hero = () => s().projects.find((p) => p.id === 'prj-rac-01')!;
+  const signOff = () => useStore.setState((st) => ({ projects: st.projects.map((p) => (p.id !== 'prj-rac-01' ? p
+    : { ...p, plan: p.plan!.map((a) => (a.stage === p.stage && (a.kind === 'approval' || a.kind === 'documentation') ? { ...a, status: 'DONE' as const } : a)) })) }));
+  const exFor = (id: string) => selectExceptions(s()).find((e) => e.entityId === id)!;
+
+  it('DV gate: DQA approves first, then the head; Go moves to PP', () => {
+    signOff();
+    s().setPersona('p-satbir-singh');
+    const id = s().requestGate('prj-rac-01')!;
+    expect(exFor(id).routedToId).toBe('p-dqa-lead');
+    s().setPersona('p-dqa-lead');
+    expect(s().decideException(exFor(id), 'DECIDE', '')).toBe(true);
+    expect(exFor(id).routedToId).toBe('p-mahender');
+    s().setPersona('p-mahender');
+    expect(s().decideException(exFor(id), 'DECIDE', '')).toBe(true);
+    expect(hero().stage).toBe('PP');
+  });
+
+  it('skip asks the head to jump a stage; Stop is head only and needs a note; Recycle creates rework', () => {
+    signOff();
+    s().setPersona('p-satbir-singh');
+    const id = s().requestGate('prj-rac-01', '', { skip: true })!;
+    s().setPersona('p-dqa-lead'); s().decideException(exFor(id), 'DECIDE', '');
+    s().setPersona('p-mahender'); s().decideException(exFor(id), 'DECIDE', '');
+    expect(hero().stage).toBe('MP');
+    s().resetDemo(); signOff();
+    s().setPersona('p-satbir-singh');
+    const g = s().requestGate('prj-rac-01')!;
+    s().setPersona('p-dqa-lead');
+    expect(s().decideException(exFor(g), 'STOP', 'no')).toBe(false); // not the head
+    s().decideException(exFor(g), 'DECIDE', '');
+    s().setPersona('p-mahender');
+    expect(s().decideException(exFor(g), 'STOP', '')).toBe(false); // needs a note
+    const before = s().tasks.length;
+    expect(s().decideException(exFor(g), 'RECYCLE', 'DFMEA incomplete')).toBe(true);
+    expect(s().tasks.length).toBe(before + 1);
+    expect(hero().stage).toBe('DV');
+  });
+
+  it('tooling project moves through its simpler steps', () => {
+    s().setPersona('p-mahender');
+    const id = s().requestGate('prj-structure-02')!;
+    expect(exFor(id).routedToId).toBe('p-t-krishna-rao'); // the team lead co-approves tooling gates
+    s().setPersona('p-t-krishna-rao'); s().decideException(exFor(id), 'DECIDE', '');
+    s().setPersona('p-mahender'); s().decideException(exFor(id), 'DECIDE', '');
+    expect(s().projects.find((p) => p.id === 'prj-structure-02')!.trackStep).toBe(1);
+  });
+
+  it('team lead asks to override status; head approves; it sticks', () => {
+    s().setPersona('p-satbir-singh');
+    const id = s().requestRagOverride('prj-rac-01', 'green', 'Customer moved the milestone')!;
+    s().setPersona('p-mahender');
+    s().decideException(exFor(id), 'DECIDE', '');
+    expect(hero()).toMatchObject({ rag: 'green', ragOverride: { rag: 'green' } });
+    s().setPersona('p-jatin-sharma');
+    s().moveForecast('task', 'tsk-011', '2026-11-20', 'SUPPLIER'); // would be red
+    expect(hero().rag).toBe('green');
+  });
+
+  it('management is view only', () => {
+    s().setPersona('p-management-lead');
+    const n = s().tasks.length;
+    expect(s().createTask({ title: 'x' })).toBe(false);
+    expect(s().tasks.length).toBe(n);
+  });
+});

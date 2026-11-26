@@ -4,7 +4,9 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { buildInitialState, template, type SeedState } from '../domain/seed';
 import { cascadePlan, dateChangeApprover, headId, leaderOf, propagateRequestDate, recordsOnBehalf } from '../domain/rules';
 import { applyProgress, instantiatePlan, scheduleTemplate } from '../domain/scheduler';
-import { advanceStage, gateChecklist, nextStage } from '../domain/gate';
+import { advanceStage, gateChecklist, gateCoApproverTeam, nextStage, stageLabel } from '../domain/gate';
+import { isViewOnly } from '../domain/access';
+import { toast } from './toast';
 import { liveRag } from '../domain/metrics';
 import { addWorkingDays, daysBetween, fmtShort, nextWorkingDay } from '../lib/dates';
 import type {
@@ -117,9 +119,13 @@ export interface Actions {
   commentRequest: (id: string, text: string) => void;
 
   /** Anyone asks the head for a decision, input, approval, date extension or people; optionally holds up a task. */
-  raiseAsk: (input: { kind: AskKind; title: string; ask: string; taskId?: string; proposedDate?: string; projectId?: string; stage?: StageCode }) => string;
-  /** Leader (or head) asks the head to review the current stage's gate. Refused until the checklist is complete or if one is pending. */
-  requestGate: (projectId: string, lessons?: string) => string | undefined;
+  raiseAsk: (input: { kind: AskKind; title: string; ask: string; taskId?: string; proposedDate?: string; projectId?: string; stage?: StageCode; approverId?: string }) => string;
+  /** Leader (or head) asks for the current stage's gate review: co-approver first (TL or DQA by stage), then the head.
+   *  `skip` asks to jump over the next stage (head approval, Q9). Refused until the checklist is complete or if one is pending. */
+  requestGate: (projectId: string, lessons?: string, opts?: { skip?: boolean }) => string | undefined;
+  /** Team lead asks the head to override the automatic status colour (Q11); the head's own request applies at once. */
+  requestRagOverride: (projectId: string, rag: Project['rag'], note: string) => string | undefined;
+  clearRagOverride: (projectId: string) => void;
   decideDecision: (id: string, status: Exclude<Decision['status'], 'PENDING'>, outcome: string) => void;
   /** Clears an exception with an action (always logged). PUSH_BACK needs a note; REASSIGN takes ownerId. */
   decideException: (ex: Exception, action: ExceptionAction, note: string, opts?: { ownerId?: string; conditional?: boolean }) => boolean;
@@ -186,7 +192,7 @@ export const useStore = create<Store>()(
           if (pid) pids.add(pid);
         }
         if (!pids.size) return;
-        set((st) => ({ projects: st.projects.map((p) => (pids.has(p.id) ? { ...p, rag: liveRag(p, st.tasks, st.demoToday) } : p)) }));
+        set((st) => ({ projects: st.projects.map((p) => (pids.has(p.id) ? { ...p, rag: liveRag(p, st.tasks, st.demoToday, st.settings.amberWithinDays) } : p)) }));
       };
       const patchTask = (id: string, fn: (t: Task) => Task) =>
         set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? fn(t) : t)) }));
@@ -228,7 +234,16 @@ export const useStore = create<Store>()(
         set(propagateRequestDate(s, req, { byId: me(), at: today(), nextId: () => nextId('dc') }));
       };
 
-      return {
+      // Management is view only (Q21): every action that changes data is refused with a toast.
+      const FREE = new Set(['resetDemo', 'setUiMode', 'setDemoToday', 'setPersona', 'markNotificationsRead', 'notify', 'sendEmail', 'logAction']);
+      const guard = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).map(([k, v]) => [k,
+        typeof v !== 'function' || FREE.has(k) ? v : (...a: unknown[]) => {
+          const st = get();
+          if (isViewOnly(st.people.find((p) => p.id === st.currentPersonId))) { toast('View only: Management cannot make changes', { tone: 'warn' }); return false; }
+          return (v as (...x: unknown[]) => unknown)(...a);
+        }])) as T;
+
+      return guard({
         ...initialData(),
 
         resetDemo: () => set((s) => ({ ...initialData(), uiMode: s.uiMode })),
@@ -499,15 +514,15 @@ export const useStore = create<Store>()(
           }));
         },
 
-        raiseAsk: ({ kind, title, ask, taskId, proposedDate, projectId, stage }) => {
+        raiseAsk: ({ kind, title, ask, taskId, proposedDate, projectId, stage, approverId }) => {
           const s = get();
           const id = nextId('ask');
           const me = s.people.find((p) => p.id === s.currentPersonId)!;
           const task = taskId ? s.tasks.find((t) => t.id === taskId) : undefined;
           const head = headId(s);
-          const approver = kind === 'DATE_EXTENSION' ? dateChangeApprover(s, task, proposedDate) : head;
+          const approver = approverId ?? (kind === 'DATE_EXTENSION' ? dateChangeApprover(s, task, proposedDate) : head);
           set((st) => ({ decisions: [...st.decisions, { id, teamId: task?.teamId ?? me.teamId, title, ask, raisedById: me.id, kind, status: 'PENDING', raisedOn: st.demoToday, taskId, proposedDate, projectId, stage, approverId: approver === head ? undefined : approver }] }));
-          if (approver === me.id && task && proposedDate) {
+          if (kind === 'DATE_EXTENSION' && approver === me.id && task && proposedDate) {
             // The approver moving the date themselves is the approval itself (logged).
             const byHead = approver === head;
             applyExtension(task.id, proposedDate, byHead ? 'HEAD_APPROVED_EXTENSION' : 'TL_APPROVED_EXTENSION', ask);
@@ -523,16 +538,42 @@ export const useStore = create<Store>()(
           return id;
         },
 
-        requestGate: (projectId, lessons) => {
+        requestGate: (projectId, lessons, opts) => {
           const s = get();
           const p = s.projects.find((x) => x.id === projectId);
-          if (!p) return undefined; // on hold is fine: a re-review after fixes
+          if (!p || p.stopped) return undefined; // on hold is fine: a re-review after fixes
           const g = gateChecklist(p);
           if (!g.ready || s.decisions.some((d) => d.kind === 'GATE' && d.projectId === projectId && d.status === 'PENDING')) return undefined;
-          const label = p.stage === 'PROTO' ? 'Proto' : p.stage;
-          const askId = get().raiseAsk({ kind: 'GATE', title: `${p.name}: ${label} gate`, ask: `All ${g.total} ${label} deliverables signed off. Go to ${nextStage(p.stage) ?? 'close'}?`, projectId, stage: p.stage });
-          if (lessons?.trim()) set((st) => ({ decisions: st.decisions.map((d) => (d.id === askId ? { ...d, lessons: lessons.trim() } : d)) }));
+          const label = stageLabel(p);
+          const skip = !!opts?.skip && !!nextStage(nextStage(p.stage) ?? '');
+          const co = gateCoApproverTeam(p.stage);
+          const coId = co === 'TEAM_LEAD' ? leaderOf(s, p.teamId) : co ? leaderOf(s, co) : '';
+          const approverId = coId && coId !== me() ? coId : undefined; // the lead raising it has already approved
+          const ask = skip ? `Skip ${nextStage(p.stage)}: go from ${label} straight to ${nextStage(nextStage(p.stage)!)}.`
+            : g.total ? `All ${g.total} ${label} deliverables signed off. Go to ${nextStage(p.stage) ?? 'the next step'}?` : `${label} done. Go to the next step?`;
+          const askId = get().raiseAsk({ kind: 'GATE', title: `${p.name}: ${label} gate${skip ? ' (skip next stage)' : ''}`, ask, projectId, stage: p.stage, approverId });
+          set((st) => ({ decisions: st.decisions.map((d) => (d.id === askId ? { ...d, lessons: lessons?.trim() || undefined, skipStage: skip || undefined } : d)) }));
           return askId;
+        },
+
+        requestRagOverride: (projectId, rag, note) => {
+          const s = get();
+          const p = s.projects.find((x) => x.id === projectId);
+          if (!p || !note.trim()) return undefined;
+          const meP = s.people.find((x) => x.id === s.currentPersonId);
+          if (meP?.role === 'HEAD') {
+            set((st) => ({ projects: st.projects.map((x) => (x.id === projectId ? { ...x, rag, ragOverride: { rag, note, byId: meP.id, at: st.demoToday } } : x)) }));
+            log('RAG_OVERRIDE', projectId, `${rag}: ${note}`);
+            return 'applied';
+          }
+          const askId = get().raiseAsk({ kind: 'APPROVAL', title: `${p.name}: show as ${rag}`, ask: note, projectId });
+          set((st) => ({ decisions: st.decisions.map((d) => (d.id === askId ? { ...d, rag } : d)) }));
+          return askId;
+        },
+
+        clearRagOverride: (projectId) => {
+          set((st) => ({ projects: st.projects.map((x) => (x.id === projectId ? { ...x, ragOverride: undefined } : x)) }));
+          log('RAG_OVERRIDE_CLEARED', projectId);
         },
 
         decideDecision: (id, status, outcome) => {
@@ -541,9 +582,21 @@ export const useStore = create<Store>()(
         },
 
         decideException: (ex, action, note, opts) => {
-          if (action === 'PUSH_BACK' && !note.trim()) return false;
+          if ((action === 'PUSH_BACK' || action === 'RECYCLE' || action === 'STOP') && !note.trim()) return false;
           if (action === 'REASSIGN' && !opts?.ownerId) return false;
           const s = get();
+          if (action === 'STOP' && s.people.find((p) => p.id === s.currentPersonId)?.role !== 'HEAD') return false; // Stop is the head's call (Q6)
+          const d1 = s.decisions.find((d) => d.id === ex.entityId);
+          if (d1?.kind === 'GATE' && d1.approverId && action === 'DECIDE') {
+            // Co-approver (TL or DQA) approved: the gate now goes to the head.
+            set((st) => ({
+              decisions: st.decisions.map((d) => (d.id === d1.id ? { ...d, approverId: undefined, coApprovedBy: st.currentPersonId } : d)),
+              clearedExceptions: { ...st.clearedExceptions, [ex.id]: { action, note, byId: st.currentPersonId, at: st.demoToday } },
+            }));
+            get().notify(headId(s), 'ESCALATION', `Gate ready for you: ${d1.title}`, d1.id, '/tower');
+            log('GATE_CO_APPROVED', d1.id, note);
+            return true;
+          }
           const entity = ex.entityId;
           const task = s.tasks.find((t) => t.id === entity);
           if (s.decisions.some((d) => d.id === entity)) {
@@ -564,12 +617,24 @@ export const useStore = create<Store>()(
               const p = s.projects.find((x) => x.id === d0.projectId)!;
               if (action === 'DECIDE') {
                 set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? advanceStage(x) : x)) }));
+                if (d0.skipStage) set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? advanceStage(x) : x)) }));
                 if (opts?.conditional && note) get().createTask({ title: `Gate conditions (${p.name}): ${note}`, ownerIds: [p.ownerId], teamId: p.teamId, projectId: p.id, forecastDate: addWorkingDays(s.demoToday, 5), size: 'M' });
-                log(opts?.conditional ? 'GATE_CONDITIONAL_GO' : 'GATE_GO', p.id, note);
+                log(opts?.conditional ? 'GATE_CONDITIONAL_GO' : d0.skipStage ? 'GATE_SKIP' : 'GATE_GO', p.id, note);
               } else if (action === 'PUSH_BACK') {
                 set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, onHold: true } : x)) }));
                 log('GATE_HOLD', p.id, note);
+              } else if (action === 'RECYCLE') {
+                // Recycle (Q6): repeat work in the same stage; the owner gets the rework as a task.
+                get().createTask({ title: `Recycle ${stageLabel(p)} (${p.name}): ${note}`, ownerIds: [p.ownerId], teamId: p.teamId, projectId: p.id, forecastDate: addWorkingDays(s.demoToday, 10), size: 'L' });
+                log('GATE_RECYCLE', p.id, note);
+              } else if (action === 'STOP') {
+                set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, stopped: true, onHold: true, nextMilestone: 'Stopped', nextMilestoneDate: null } : x)) }));
+                log('GATE_STOP', p.id, note);
               }
+            }
+            if (d0.kind === 'APPROVAL' && d0.rag && d0.projectId && action === 'DECIDE') {
+              const rag = d0.rag;
+              set((st) => ({ projects: st.projects.map((x) => (x.id === d0.projectId ? { ...x, rag, ragOverride: { rag, note: d0.ask, byId: d0.raisedById, at: st.demoToday } } : x)) }));
             }
             if (action === 'REASSIGN') {
               // "Bring someone in": they get a linked task; the ask is answered.
@@ -578,10 +643,10 @@ export const useStore = create<Store>()(
               get().decideDecision(entity, 'DECIDED', `Brought in ${who.name}${note ? `: ${note}` : ''}`);
               get().notify(d0.raisedById, 'ESCALATION', `R&D head brought in ${who.name}: ${d0.title}`, d0.id, '/my-day');
             }
-            if (action === 'DECIDE' || action === 'PUSH_BACK') {
+            if (action === 'DECIDE' || action === 'PUSH_BACK' || action === 'RECYCLE' || action === 'STOP') {
               get().decideDecision(entity, action === 'DECIDE' ? 'DECIDED' : 'PUSHED_BACK', note);
               const d = s.decisions.find((x) => x.id === entity)!;
-              const verb = d.kind === 'GATE' ? (action === 'DECIDE' ? (opts?.conditional ? 'Conditional go' : 'Go') : 'Hold') : d.kind === 'APPROVAL' || d.kind === 'DATE_EXTENSION' ? (action === 'DECIDE' ? 'Approved' : 'Rejected') : d.kind === 'INPUT' ? (action === 'DECIDE' ? 'Answered' : 'Pushed back') : action === 'DECIDE' ? 'Decided' : 'Pushed back';
+              const verb = d.kind === 'GATE' ? (action === 'DECIDE' ? (opts?.conditional ? 'Conditional go' : 'Go') : action === 'RECYCLE' ? 'Recycle' : action === 'STOP' ? 'Stopped' : 'Hold') : d.kind === 'APPROVAL' || d.kind === 'DATE_EXTENSION' ? (action === 'DECIDE' ? 'Approved' : 'Rejected') : d.kind === 'INPUT' ? (action === 'DECIDE' ? 'Answered' : 'Pushed back') : action === 'DECIDE' ? 'Decided' : 'Pushed back';
               // ponytail: seed has no decision→task link; match same-team tasks waiting on the head by title prefix.
               if (action === 'DECIDE') for (const t of s.tasks) {
                 if (t.teamId === d.teamId && t.waitingOn?.kind === 'HEAD' && d.title.startsWith(t.title.split(':')[0])) get().setWaitingOn(t.id, null);
@@ -679,7 +744,7 @@ export const useStore = create<Store>()(
             subject: `Assigned: ${a.sNo} ${a.name} · ${p.name}`, html: `<p>You now own <b>${a.sNo} ${a.name}</b> on <b>${p.name}</b>, due ${fmtShort(a.forecastEnd)}.</p>` });
           log('ACTIVITY_ASSIGN', `${projectId}:${activityId}`, ownerId);
         },
-      };
+      });
     },
     {
       name: 'rd-control-tower',

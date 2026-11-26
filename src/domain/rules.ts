@@ -97,7 +97,8 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
     add({ id: `R3:${t.id}`, ruleId: 'R3', entityId: t.id, teamId: t.teamId, title: t.title,
       detail: 'Waiting on R&D head', since: t.lastUpdatedAt, routedToId: head });
   for (const d of state.decisions.filter((d) => d.status === 'PENDING'))
-    add({ id: `R3:${d.id}`, ruleId: 'R3', entityId: d.id, teamId: d.teamId, title: d.title,
+    // A co-approver's step has its own id, so clearing it does not hide the head's step that follows.
+    add({ id: d.approverId ? `R3:${d.id}:${d.approverId}` : `R3:${d.id}`, ruleId: 'R3', entityId: d.id, teamId: d.teamId, title: d.title,
       detail: d.ask || d.title, since: d.raisedOn, routedToId: d.approverId ?? head });
 
   // R4: not updated for N days -> owner; after N+3 days -> team leader; after N+3+7 days the head as well.

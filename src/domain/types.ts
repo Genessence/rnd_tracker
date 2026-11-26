@@ -45,7 +45,16 @@ export interface Project {
   ownerId: string;
   templateId?: string | null;
   plan?: PlanActivity[]; // plan only for instantiated projects
+  trackStep?: number; // TOOLING / INFRA projects: index into TRACK_STEPS (client Q7)
+  stopped?: boolean; // gate decision "Stop" (R&D head only)
+  ragOverride?: { rag: Rag; note: string; byId: string; at: string }; // team lead override, approved by the head (Q11)
 }
+
+/** Simpler stages for tooling and infrastructure projects (client Q7). */
+export const TRACK_STEPS: Record<'TOOLING' | 'INFRA', string[]> = {
+  TOOLING: ['Design', 'Trial', 'Approval'],
+  INFRA: ['Plan', 'Execute', 'Commission'],
+};
 
 export interface PlanActivity {
   activityId: string;
@@ -161,7 +170,10 @@ export interface Decision {
   stage?: StageCode; // GATE: the stage being closed
   changeId?: string; // dispute of a date change's booking
   lessons?: string; // GATE: lessons learned in the stage being closed
-  approverId?: string; // who decides it; the head when absent (DATE_EXTENSION may go to the team lead)
+  approverId?: string; // who decides it; the head when absent (DATE_EXTENSION may go to the team lead; GATE may go to a co-approver first)
+  coApprovedBy?: string; // GATE: team lead or DQA who approved before the head (Q8)
+  skipStage?: boolean; // GATE: Go skips the next stage (needs the head, Q9)
+  rag?: Rag; // APPROVAL: the status a team lead asks to override to (Q11)
 }
 
 /** What the person needs from the head. Seed uses DECISION / SUPPORT / ESCALATION. */
@@ -285,9 +297,10 @@ export interface Settings {
   r5LoadPct: number; // % of weekly capacity
   r5WeeklyCapacity: number; // load points per week
   r6AckWorkingDays: number; // working days a request may stay OPEN
+  amberWithinDays: number; // working days before a milestone a forecast turns the project amber (Q11)
 }
 
-export type ExceptionAction = 'DECIDE' | 'REASSIGN' | 'PUSH_BACK' | 'ESCALATE' | 'ACCEPT_DATE';
+export type ExceptionAction = 'DECIDE' | 'REASSIGN' | 'PUSH_BACK' | 'ESCALATE' | 'ACCEPT_DATE' | 'RECYCLE' | 'STOP';
 
 export interface ActionLogEntry {
   id: string;

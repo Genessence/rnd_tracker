@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { addWorkingDays } from '../src/lib/dates';
 import { mulberry32 } from '../src/lib/prng';
-import { countTasks, needsHead, projectsAtRed } from '../src/domain/metrics';
+import { countTasks, liveRag, needsHead, projectsAtRed } from '../src/domain/metrics';
+import { canEditProject, canSeeLedger, canSeeProject } from '../src/domain/access';
 import { buildInitialState, defaultSettings, HERO_ACTIVITY_ID, SHOWCASE_PROJECT_ID, template } from '../src/domain/seed';
 import { scheduleTemplate } from '../src/domain/scheduler';
 import { dateChangeApprover, evaluate, propagateRequestDate } from '../src/domain/rules';
@@ -227,5 +228,24 @@ describe('stage gate', () => {
     expect(n.stage).not.toBe(p.stage);
     expect(n.nextMilestoneDate).toBe(p.plan!.filter((a) => a.stage === n.stage).map((a) => a.committedEnd).sort().at(-1));
     expect(advanceStage({ ...p, stage: 'MP' }).nextMilestone).toBe('Project closed');
+  });
+});
+
+describe('status colour and access (Q11, Q22)', () => {
+  it('amber within 5 working days of the milestone, red past it, override wins', () => {
+    const t = (f: string) => [task({ committedDate: f, forecastDate: f })];
+    expect(liveRag(project, t('2026-10-20'), TODAY)).toBe('green');
+    expect(liveRag(project, t('2026-10-26'), TODAY)).toBe('amber'); // Fri 30 Oct milestone, Mon 26 is within 5 working days
+    expect(liveRag(project, t('2026-10-31'), TODAY)).toBe('red');
+    expect(liveRag({ ...project, ragOverride: { rag: 'green', note: '', byId: 'lead', at: TODAY } }, t('2026-10-31'), TODAY)).toBe('green');
+  });
+  it('engineers see only projects they are on; other team leads read only', () => {
+    const w = world();
+    const other = { ...project, id: 'p2', teamId: 'dqa', ownerId: 'dqa-lead' };
+    expect(canSeeProject(w, 'eng', project)).toBe(true);
+    expect(canSeeProject(w, 'eng', other)).toBe(false);
+    expect(canSeeProject(w, 'lead', other)).toBe(true);
+    expect(canEditProject(w, 'lead', other)).toBe(false);
+    expect(canSeeLedger(w, 'eng')).toBe(false);
   });
 });

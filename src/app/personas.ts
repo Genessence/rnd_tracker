@@ -4,6 +4,8 @@ export const PERSONAS = [
   { id: 'p-satbir-singh', label: 'RAC team leader', home: '/team/rac' },
   { id: 'p-jatin-sharma', label: 'RAC engineer', home: '/my-day' },
   { id: 'p-dhiraj-gupta', label: 'Electronics software lead', home: '/my-day' },
+  { id: 'p-dqa-lead', label: 'DQA approver (gates)', home: '/my-day' },
+  { id: 'p-management-lead', label: 'Management (view only)', home: '/tower' },
 ] as const;
 
 export const homeOf = (personId: string) => PERSONAS.find((p) => p.id === personId)?.home ?? '/tower';
