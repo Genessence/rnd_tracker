@@ -67,9 +67,11 @@ export function TeamPage() {
           <TeamLoad teamId={teamId} />
           <WaitingOnOthers teamId={teamId} />
           <GoesToHead teamId={teamId} />
-          <BlockerHeatmap teamId={teamId} />
-          <TeamLedger teamId={teamId} />
         </div>
+      </div>
+      <div className="mt-6 grid grid-cols-2 items-start gap-6">
+        <BlockerHeatmap teamId={teamId} />
+        <TeamLedger teamId={teamId} />
       </div>
       <PortfolioBoard teamId={teamId} />
     </>

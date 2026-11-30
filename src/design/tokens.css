@@ -29,9 +29,9 @@
    Colour is reserved for status: green = on track, yellow = at risk / waiting, red = late.
    Same token names, so every screen follows without per-page changes. */
 :root[data-ui='calm'] {
-  --canvas: #ebebe8;
+  --canvas: #eef4f2;
   --surface: #ffffff;
-  --line: #dcdcd8;
+  --line: #d9e2df;
   --ink: #171717;
   --ink-2: #5c5c5c;
   --accent: #0f766e;
@@ -45,7 +45,7 @@
   --risk-soft: #fef9c3;
   --late-soft: #fee2e2;
   --wait-soft: #ffedd5;
-  --hold-soft: #e9e9e6;
+  --hold-soft: #e6ecea;
   --font-sans: 'Geist Sans', -apple-system, 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
   --r-card: 8px;
