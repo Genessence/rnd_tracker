@@ -3,6 +3,11 @@
 @import '@fontsource/ibm-plex-sans/600.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/geist-sans/400.css';
+@import '@fontsource/geist-sans/500.css';
+@import '@fontsource/geist-sans/600.css';
+@import '@fontsource/geist-mono/400.css';
+@import '@fontsource/geist-mono/500.css';
 @import './design/tokens.css';
 
 @tailwind base;
@@ -20,14 +25,15 @@
   .num { @apply font-mono tabular-nums; }
 }
 
-/* Calm mode: quieter versions of the loud bits (see tokens.css). Hooks are ui-* classes on design components. */
+/* Calm mode (Vercel-style): quieter versions of the loud bits (see tokens.css). Hooks are ui-* classes on design components. */
 [data-ui='calm'] .uppercase { text-transform: none; letter-spacing: 0; }
 [data-ui='calm'] .ui-action { border-left-width: 1px; border-left-color: var(--line); }
 [data-ui='calm'] .ui-action:hover { transform: none; box-shadow: none; border-color: var(--accent); }
 [data-ui='calm'] .ui-action-icon { display: none; }
 [data-ui='calm'] .ui-action-num { font-size: 22px; line-height: 28px; }
 [data-ui='calm'] .ui-kpi-value { font-size: 22px; line-height: 28px; font-weight: 600; }
-[data-ui='calm'] .shadow-popover { box-shadow: 0 4px 12px rgba(23, 33, 51, 0.14); }
+[data-ui='calm'] .shadow-popover { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 8px rgba(0, 0, 0, 0.04), 0 16px 24px rgba(0, 0, 0, 0.06); }
+[data-ui='calm'] .ui-kpi-value, [data-ui='calm'] .ui-action-num { letter-spacing: -0.02em; }
 
 .ui-toast { animation: toast-in 160ms ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }

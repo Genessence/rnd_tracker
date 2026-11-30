@@ -187,7 +187,7 @@ function SearchButton({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Classic "drawing office" look vs the calm, issue-tracker look. Visual only; data is untouched. */
+/** Classic "drawing office" look vs the calm, Vercel-style look. Visual only; data is untouched. */
 function UiSwitch() {
   const mode = useStore((s) => s.uiMode);
   const setMode = useStore((s) => s.setUiMode);
