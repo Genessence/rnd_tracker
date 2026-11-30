@@ -118,7 +118,7 @@ function TeamActions({ teamId }: { teamId: string }) {
   const toHead = s.decisions.filter((d) => d.teamId === teamId && d.status === 'PENDING').length
     + s.tasks.filter((t) => t.teamId === teamId && isWaitingOnHead(t)).length;
   return (
-    <section aria-label="Needs attention" className="grid grid-cols-4 gap-3">
+    <section aria-label="Needs attention" className="kpi-row grid grid-cols-4 gap-3">
       <ActionCard n={routed} title={isMe ? 'Needs your input' : `Needs ${leader?.name.split(' ')[0] ?? 'the leader'}`} icon={Gavel} tone="accent" href={isMe ? '#/my-day' : undefined} />
       <ActionCard n={k.overdue} title="Overdue" icon={CalendarX} tone="late" onClick={() => jump('team-todo')} />
       <ActionCard n={k.waiting} title="Waiting on other teams" icon={Ban} tone="wait" onClick={() => jump('team-waiting')} />

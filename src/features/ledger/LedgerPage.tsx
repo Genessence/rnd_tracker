@@ -97,7 +97,7 @@ function Ledger() {
         }
       />
 
-      <div className="mb-4 grid grid-cols-4 gap-3">
+      <div className="kpi-row mb-4 grid grid-cols-4 gap-3">
         <KpiTile label="Days lost" value={total} tone="late" />
         <KpiTile label="Date changes logged" value={changes.length} />
         <KpiTile

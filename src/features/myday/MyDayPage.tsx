@@ -123,7 +123,7 @@ function MyDayApp({ phone }: { phone: boolean }) {
         </div>
       )}
       <div className={cx('flex flex-col gap-4', phone ? 'flex-1 overflow-y-auto px-3 pb-24 pt-3' : '')}>
-        <div className={cx('grid grid-cols-3 gap-2')}>
+        <div className="kpi-row grid grid-cols-3 gap-2">
           {counts.map((g) => (
             <ActionCard key={g.id} compact={phone} n={g.n} title={g.label} sub={g.sub} icon={g.icon} tone={g.tone}
               onClick={() => document.getElementById(`mdg-${g.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />

@@ -30,8 +30,16 @@
 [data-ui='calm'] .ui-action { border-left-width: 1px; border-left-color: var(--line); }
 [data-ui='calm'] .ui-action:hover { transform: none; box-shadow: none; border-color: var(--accent); }
 [data-ui='calm'] .ui-action-icon { display: none; }
-[data-ui='calm'] .ui-action-num { font-size: 22px; line-height: 28px; }
-[data-ui='calm'] .ui-kpi-value { font-size: 22px; line-height: 28px; font-weight: 600; }
+[data-ui='calm'] .ui-action-num { font-size: 26px; line-height: 32px; margin-top: 4px; }
+[data-ui='calm'] .ui-action-title { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+[data-ui='calm'] .ui-action-mini { display: inline-flex; }
+[data-ui='calm'] .ui-kpi-value { font-size: 26px; line-height: 32px; font-weight: 600; }
+/* KPI rows: one joined strip with hairline dividers instead of separate cards (Vercel stats pattern). */
+[data-ui='calm'] .kpi-row { gap: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+[data-ui='calm'] .kpi-row .card { border: 0; border-radius: 0; height: 100%; }
+[data-ui='calm'] .kpi-row > * + *, [data-ui='calm'] .kpi-row > .card + .card { border-left: 1px solid var(--line); }
+[data-ui='calm'] .kpi-row .ui-action:hover, [data-ui='calm'] .kpi-row button.card:hover { background: var(--canvas); }
+[data-ui='calm'] .kpi-row :focus-visible { outline-offset: -2px; }
 [data-ui='calm'] .shadow-popover { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 8px rgba(0, 0, 0, 0.04), 0 16px 24px rgba(0, 0, 0, 0.06); }
 [data-ui='calm'] .ui-kpi-value, [data-ui='calm'] .ui-action-num { letter-spacing: -0.02em; }
 

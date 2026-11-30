@@ -182,20 +182,16 @@ export function KpiTile({ label, value, delta, goodWhen = 'down', spark, tone = 
       className={clsx('card flex min-w-[140px] flex-col gap-1 px-4 py-3 text-left', onClick && 'hover:border-accent', className)}
     >
       <span className="text-[12px] font-medium uppercase tracking-wide text-ink-2">{label}</span>
-      <span className="flex items-end justify-between gap-3">
+      <span className="flex items-center gap-2">
         <span className={clsx('ui-kpi-value font-mono text-kpi font-medium tabular-nums', TONE[tone])}>{value}</span>
-        {spark && <Sparkline values={spark} />}
+        {delta !== undefined && (
+          <span className={clsx('rounded-full px-1.5 font-mono text-[11px] font-medium leading-5', delta === 0 ? 'bg-hold-soft text-ink-2' : good ? 'bg-ok-soft text-ok' : 'bg-late-soft text-late')}>
+            {delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : '±0'}
+          </span>
+        )}
+        {spark && <span className="ml-auto"><Sparkline values={spark} /></span>}
       </span>
-      {(delta !== undefined || hint) && (
-        <span className="flex items-center gap-2 text-table text-ink-2">
-          {delta !== undefined && (
-            <span className={clsx('font-mono', delta === 0 ? 'text-ink-2' : good ? 'text-ok' : 'text-late')}>
-              {delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : '±0'}
-            </span>
-          )}
-          {hint}
-        </span>
-      )}
+      {hint && <span className="text-table text-ink-2">{hint}</span>}
     </Tag>
   );
 }
@@ -232,8 +228,10 @@ export function ActionCard({ n, title, sub, icon: Icon, tone, onClick, href, com
     <>
       {!compact && <span className={clsx('ui-action-icon grid h-10 w-10 shrink-0 place-items-center rounded-full', t.chip)}><Icon size={20} aria-hidden /></span>}
       <span className="min-w-0 flex-1">
+        <span className={clsx('ui-action-title flex items-center gap-1.5 font-semibold', compact ? 'text-[12px] leading-4' : 'text-[14px]')}>
+          <span className={clsx('ui-action-mini hidden', n ? t.num : 'text-ink-2')}><Icon size={14} aria-hidden /></span>{title}
+        </span>
         <span className={clsx('ui-action-num block font-mono font-semibold', compact ? 'text-[22px] leading-7' : 'text-[30px] leading-8', n ? t.num : 'text-ink-2')}>{n}</span>
-        <span className={clsx('block font-semibold', compact ? 'text-[12px] leading-4' : 'text-[14px]')}>{title}</span>
         {!compact && (sub || !n) && <span className="block truncate text-table text-ink-2">{n ? sub : 'All clear'}</span>}
       </span>
     </>

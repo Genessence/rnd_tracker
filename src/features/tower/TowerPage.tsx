@@ -170,7 +170,7 @@ function ActionCards({ onPick }: { onPick: (g: Group) => void }) {
     { g: 'PEOPLE' as Group, n: n('PEOPLE'), title: 'Involve people', icon: UserPlus, tone: 'risk' },
   ] as const;
   return (
-    <section aria-label="Needs your attention" className="grid grid-cols-5 gap-3">
+    <section aria-label="Needs your attention" className="kpi-row grid grid-cols-5 gap-3">
       {cards.map((c) => <ActionCard key={c.g} n={c.n} title={c.title} icon={c.icon} tone={c.tone} onClick={() => onPick(c.g)} />)}
       <ActionCard n={kpis.waiting} title="Waiting on other teams" icon={Ban} tone="wait" href={top ? `#/requests?to=${top.toId}` : '#/requests'}
         sub={top ? <>Biggest blocker: <b className="text-ink">{shortTeam(teams.find((t) => t.id === top.toId)?.name ?? top.toId)}</b> ({top.total})</> : 'Nobody is blocked'} />
@@ -253,17 +253,17 @@ function KpiStrip() {
   const deckTotal = (k: keyof DeckRow) => Object.values(deckKpis).reduce((n, r) => n + r[k], 0);
 
   return (
-    <section aria-label="Headline numbers" className="grid grid-cols-6 gap-3">
+    <section aria-label="Headline numbers" className="kpi-row grid grid-cols-6 gap-3">
       {KPIS.map(({ key, deck, label, tone }) => (
         <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
           <HoverCard.Trigger asChild>
-            <div tabIndex={0} className="outline-none">
+            <div tabIndex={0} className="h-full outline-none">
               <KpiTile
                 label={label}
                 value={total[key]}
                 tone={tone}
                 delta={total[key] - deckTotal(deck)}
-                hint={<span>vs 13 Oct deck <span className="num">{deckTotal(deck)}</span></span>}
+                hint={<span>13 Oct deck: <span className="num">{deckTotal(deck)}</span></span>}
                 className="w-full"
               />
             </div>
