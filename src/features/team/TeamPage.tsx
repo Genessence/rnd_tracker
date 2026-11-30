@@ -94,7 +94,7 @@ function TeamLedger({ teamId }: { teamId: string }) {
         {buckets.map((b) => (
           <li key={b.key} className="grid grid-cols-[120px_1fr_36px] items-center gap-2 text-table">
             <span className="truncate">{b.key ? unitLabel(s.teams, b.key) : 'Unbooked'}</span>
-            <span className="h-2.5 rounded-full bg-canvas"><span className="block h-full rounded-full bg-late" style={{ width: `${(b.days / max) * 100}%` }} /></span>
+            <span className="h-2.5 rounded-full bg-canvas"><span className={cx('block h-full rounded-full', b.days / max > 0.66 ? 'bg-late' : b.days / max > 0.33 ? 'bg-wait' : 'bg-risk')} style={{ width: `${(b.days / max) * 100}%` }} /></span>
             <span className="num text-right">{b.days}d</span>
           </li>
         ))}
@@ -397,7 +397,7 @@ function GoesToHead({ teamId }: { teamId: string }) {
         {items.length === 0 && <li className="px-4 py-6 text-center text-ink-2">Nothing waiting on the head.</li>}
         {items.map((i) => (
           <li key={i.id} className="flex items-start gap-2.5 border-b border-line px-4 py-2.5 last:border-0">
-            <ArrowRight size={14} className={cx('mt-0.5 shrink-0', i.status === 'PENDING' ? 'text-accent' : 'text-ok')} aria-hidden />
+            <ArrowRight size={14} className={cx('mt-0.5 shrink-0', i.status === 'PENDING' ? 'text-risk' : 'text-ok')} aria-hidden />
             <div className="min-w-0 flex-1">
               <div className={cx('font-medium', i.status !== 'PENDING' && 'text-ink-2 line-through decoration-ink-2/40')}>{i.title}</div>
               <div className="text-table text-ink-2">
@@ -405,7 +405,7 @@ function GoesToHead({ teamId }: { teamId: string }) {
               </div>
               <div className="mt-0.5 text-[11px] text-ink-2">Raised by {people.find((p) => p.id === i.by)?.name ?? '—'}</div>
             </div>
-            <span className={cx('shrink-0 rounded px-1.5 py-px font-mono text-[10px] font-medium', i.status === 'PENDING' ? 'bg-accent-soft text-accent' : 'bg-ok-soft text-ok')}>
+            <span className={cx('shrink-0 rounded px-1.5 py-px font-mono text-[10px] font-medium', i.status === 'PENDING' ? 'bg-risk-soft text-risk' : i.status === 'DECIDED' ? 'bg-ok-soft text-ok' : 'bg-late-soft text-late')}>
               {i.status === 'PENDING' ? 'PENDING' : i.status === 'DECIDED' ? 'DECIDED' : 'PUSHED BACK'}
             </span>
           </li>

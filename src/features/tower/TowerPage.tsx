@@ -652,8 +652,8 @@ export function BlockerHeatmap({ teamId }: { teamId?: string }) {
                 return (
                   <td key={i} className="p-0.5">
                     <div
-                      className={cx('num grid h-7 place-items-center rounded-[4px] text-[12px]', pct > 50 ? 'text-surface' : n ? 'text-wait' : 'text-line')}
-                      style={{ background: n ? `color-mix(in srgb, var(--wait) ${pct}%, var(--surface))` : 'var(--canvas)' }}
+                      className={cx('num grid h-7 place-items-center rounded-[4px] text-[12px] font-medium', pct > 50 ? 'text-surface' : n ? 'text-ink' : 'text-line')}
+                      style={{ background: n ? `color-mix(in srgb, var(--late) ${pct}%, var(--risk-soft))` : 'var(--canvas)' }}
                     >
                       {n || '·'}
                     </div>
@@ -704,6 +704,9 @@ const COLUMNS = [
   { id: 'CE', label: 'Concept' }, { id: 'PROTO', label: 'Proto' }, { id: 'DV', label: 'Design validation' },
   { id: 'PP', label: 'Pilot production' }, { id: 'MP', label: 'Mass production' }, { id: 'OTHER', label: 'Tooling, infra, on hold' },
 ] as const;
+const STAGE_STRIPE: Record<string, string> = {
+  CE: 'border-t-risk', PROTO: 'border-t-wait', DV: 'border-t-accent', PP: 'border-t-ok', MP: 'border-t-ok', OTHER: 'border-t-hold',
+};
 const RAG_ORDER = { red: 0, amber: 1, green: 2 } as const;
 
 /** Projects by stage; `teamId` fixes it to one team (team page, Q4). */
@@ -742,7 +745,7 @@ export function PortfolioBoard({ teamId }: { teamId?: string }) {
         {COLUMNS.map((c) => {
           const list = visible.filter((x) => col(x.p) === c.id).sort((a, b) => RAG_ORDER[a.p.rag] - RAG_ORDER[b.p.rag]);
           return (
-            <div key={c.id} className="flex flex-col rounded-card border border-line bg-canvas">
+            <div key={c.id} className={cx('flex flex-col rounded-card border border-t-[3px] border-line bg-canvas', STAGE_STRIPE[c.id])}>
               <div className="flex items-center justify-between border-b border-line px-3 py-2">
                 <span className="text-[12px] font-semibold">{c.label}</span>
                 <span className="num text-[12px] text-ink-2">{list.length}</span>
