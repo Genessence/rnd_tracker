@@ -96,7 +96,7 @@ function TeamLedger({ teamId }: { teamId: string }) {
         {buckets.map((b) => (
           <li key={b.key} className="grid grid-cols-[120px_1fr_36px] items-center gap-2 text-table">
             <span className="truncate">{b.key ? unitLabel(s.teams, b.key) : 'Unbooked'}</span>
-            <span className="h-2.5 rounded-full bg-canvas"><span className={cx('block h-full rounded-full', b.days / max > 0.66 ? 'bg-late' : b.days / max > 0.33 ? 'bg-wait' : 'bg-risk')} style={{ width: `${(b.days / max) * 100}%` }} /></span>
+            <span className="h-2.5 rounded-full bg-canvas"><span className="block h-full rounded-full bg-late" style={{ width: `${(b.days / max) * 100}%` }} /></span>
             <span className="num text-right">{b.days}d</span>
           </li>
         ))}

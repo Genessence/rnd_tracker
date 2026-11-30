@@ -185,7 +185,7 @@ export function KpiTile({ label, value, delta, goodWhen = 'down', spark, tone = 
       <span className="flex items-center gap-2">
         <span className={clsx('ui-kpi-value font-mono text-kpi font-medium tabular-nums', TONE[tone])}>{value}</span>
         {delta !== undefined && (
-          <span className={clsx('rounded-full px-1.5 font-mono text-[11px] font-medium leading-5', delta === 0 ? 'bg-hold-soft text-ink-2' : good ? 'bg-ok-soft text-ok' : 'bg-late-soft text-late')}>
+          <span className={clsx('rounded-full px-1.5 font-mono text-[11px] font-medium leading-5', delta === 0 ? 'bg-hold-soft' : good ? 'bg-ok-soft' : 'bg-late-soft', 'text-ink')}>
             {delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : '±0'}
           </span>
         )}

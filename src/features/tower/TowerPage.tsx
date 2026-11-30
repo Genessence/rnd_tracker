@@ -257,7 +257,7 @@ function KpiStrip() {
       {KPIS.map(({ key, deck, label, tone }) => (
         <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
           <HoverCard.Trigger asChild>
-            <div tabIndex={0} className="h-full outline-none">
+            <div tabIndex={0} className="h-full rounded-card">
               <KpiTile
                 label={label}
                 value={total[key]}
@@ -634,7 +634,7 @@ export function BlockerHeatmap({ teamId }: { teamId?: string }) {
 
   return (
     <section className="card p-4" aria-label="Department blocker heatmap">
-      <h2 className="mb-3 text-[15px] font-semibold">Who is holding work{top && <span className="ml-2 text-table font-normal text-ink-2">most: <span className="font-medium text-wait">{name(top.toId)}</span></span>}</h2>
+      <h2 className="mb-3 text-[15px] font-semibold">Who is holding work{top && <span className="ml-2 text-table font-normal text-ink-2">most: <span className="font-medium text-[color:var(--heat)]">{name(top.toId)}</span></span>}</h2>
       <table className="w-full table-fixed text-table">
         <thead>
           <tr className="text-[11px] text-ink-2">
@@ -648,12 +648,12 @@ export function BlockerHeatmap({ teamId }: { teamId?: string }) {
             <tr key={r.toId} className="cursor-pointer hover:bg-canvas" onClick={() => navigate(`/requests?to=${r.toId}`)} title={`Open ${name(r.toId)} queue`}>
               <td className="truncate py-0.5 pr-2">{name(r.toId)}</td>
               {r.cells.map((n, i) => {
-                const pct = n ? 12 + Math.round((n / max) * 78) : 0;
+                const pct = n ? 12 + Math.round((n / max) * 58) : 0; // capped at 70% so ink text stays >= 4.5:1
                 return (
                   <td key={i} className="p-0.5">
                     <div
-                      className={cx('num grid h-7 place-items-center rounded-[4px] text-[12px] font-medium', pct > 50 ? 'text-surface' : n ? 'text-ink' : 'text-line')}
-                      style={{ background: n ? `color-mix(in srgb, var(--late) ${pct}%, var(--risk-soft))` : 'var(--canvas)' }}
+                      className={cx('num grid h-7 place-items-center rounded-[4px] text-[12px] font-medium', n ? 'text-ink' : 'text-line')}
+                      style={{ background: n ? `color-mix(in srgb, var(--heat) ${pct}%, var(--heat-base))` : 'var(--canvas)' }}
                     >
                       {n || '·'}
                     </div>
@@ -704,9 +704,6 @@ const COLUMNS = [
   { id: 'CE', label: 'Concept' }, { id: 'PROTO', label: 'Proto' }, { id: 'DV', label: 'Design validation' },
   { id: 'PP', label: 'Pilot production' }, { id: 'MP', label: 'Mass production' }, { id: 'OTHER', label: 'Tooling, infra, on hold' },
 ] as const;
-const STAGE_STRIPE: Record<string, string> = {
-  CE: 'border-t-risk', PROTO: 'border-t-wait', DV: 'border-t-accent', PP: 'border-t-ok', MP: 'border-t-ok', OTHER: 'border-t-hold',
-};
 const RAG_ORDER = { red: 0, amber: 1, green: 2 } as const;
 
 /** Projects by stage; `teamId` fixes it to one team (team page, Q4). */
@@ -745,7 +742,7 @@ export function PortfolioBoard({ teamId }: { teamId?: string }) {
         {COLUMNS.map((c) => {
           const list = visible.filter((x) => col(x.p) === c.id).sort((a, b) => RAG_ORDER[a.p.rag] - RAG_ORDER[b.p.rag]);
           return (
-            <div key={c.id} className={cx('flex flex-col rounded-card border border-t-[3px] border-line bg-canvas', STAGE_STRIPE[c.id])}>
+            <div key={c.id} className="flex flex-col rounded-card border border-line bg-canvas">
               <div className="flex items-center justify-between border-b border-line px-3 py-2">
                 <span className="text-[12px] font-semibold">{c.label}</span>
                 <span className="num text-[12px] text-ink-2">{list.length}</span>

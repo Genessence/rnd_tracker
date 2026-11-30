@@ -108,7 +108,7 @@ function MyDayApp({ phone }: { phone: boolean }) {
     ...(incoming.length ? [{ id: 'req', label: 'Requests to your team', sub: `${incoming.filter((r) => r.status === 'OPEN').length} to acknowledge`, n: incoming.length, tone: 'wait' as const, icon: Inbox }] : []),
     { id: 'overdue', label: 'Overdue', n: groups[0].items.length, tone: 'late' as const, icon: CalendarX },
     { id: 'today', label: 'Due today', n: groups[1].items.length, tone: 'accent' as const, icon: CalendarCheck },
-    { id: 'week', label: 'This week', n: groups[2].items.length, tone: 'ok' as const, icon: CalendarDays },
+    { id: 'week', label: 'This week', n: groups[2].items.length, tone: 'accent' as const, icon: CalendarDays },
   ].slice(0, 3);
 
   return (

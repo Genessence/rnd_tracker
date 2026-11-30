@@ -22,11 +22,15 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   --r-card: 10px;
   --r-input: 6px;
+  /* heatmap ramp: count relative to the busiest cell */
+  --heat: var(--wait);
+  --heat-base: var(--surface);
 }
 
 /* "Calm" UI: Vercel design language over G-ONE tokens (g_one/design/g-one-ui.css).
-   Near-black ink on white, hairline borders, Geist type, black primary.
-   Colour is reserved for status: green = on track, yellow = at risk / waiting, red = late.
+   Near-black ink, mint canvas, hairline borders, Geist type, G-ONE teal primary (buttons, links, selection).
+   Status: green = on track, yellow = at risk / pending, blue = waiting on another team (a cause, not a
+   severity; G-ONE info), red = late. Heatmap runs yellow to red as a deliberate heat scale.
    Same token names, so every screen follows without per-page changes. */
 :root[data-ui='calm'] {
   --canvas: #eef4f2;
@@ -35,16 +39,18 @@
   --ink: #171717;
   --ink-2: #5c5c5c;
   --accent: #0f766e;
-  --accent-soft: #d5ede9;
+  --accent-soft: #e6f4f2;
   --ok: #15803d;
   --risk: #a16207;
   --late: #b91c1c;
-  --wait: #c2410c;
+  --wait: #1d4ed8;
   --hold: #737373;
   --ok-soft: #dcfce7;
   --risk-soft: #fef9c3;
   --late-soft: #fee2e2;
-  --wait-soft: #ffedd5;
+  --wait-soft: #dbeafe;
+  --heat: var(--late);
+  --heat-base: var(--risk-soft);
   --hold-soft: #e6ecea;
   --font-sans: 'Geist Sans', -apple-system, 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
