@@ -83,6 +83,18 @@ export const APPROACHING_DAYS = 14;
 /** No live basis for health: the shown value is the 13 Oct deck fallback. */
 export const isHealthUnknown = (r: ProjectRow) => r.health.source === 'deck';
 
+/** Phase 05.1: the one health classification for counts, charts and the health filter. Each project lands in exactly
+ *  one bucket: stopped > on hold > unknown (no live basis: deck status only, never counted as on track) > the live
+ *  (calculated or approved override) effective health. */
+export type HealthBucket = 'green' | 'amber' | 'red' | 'unknown' | 'hold' | 'stopped';
+export const HEALTH_BUCKETS: HealthBucket[] = ['green', 'amber', 'red', 'hold', 'unknown', 'stopped'];
+export function healthBucket(r: Pick<ProjectRow, 'group' | 'health'>): HealthBucket {
+  if (r.group === 'STOPPED') return 'stopped';
+  if (r.group === 'ON_HOLD') return 'hold';
+  if (r.health.source === 'deck') return 'unknown';
+  return r.health.effective;
+}
+
 /** Board priority: 0 delayed (red), 1 at risk, 2 committed milestone within APPROACHING_DAYS, 3 the rest. */
 export function boardRank(r: ProjectRow, today: string): number {
   if (r.health.effective === 'red') return 0;
@@ -124,7 +136,7 @@ export function filterRows(rows: ProjectRow[], f: ProjectFilter, today: string):
     && (!f.team || p.teamId === f.team)
     && (!f.stage || group === f.stage)
     && (!f.customer || p.customer === f.customer)
-    && (!f.health || (f.health === 'unknown' ? health.source === 'deck' : health.effective === f.health))
+    && (!f.health || healthBucket({ group, health }) === f.health)
     && (!until || (!!p.nextMilestoneDate && p.nextMilestoneDate >= today && p.nextMilestoneDate <= until)));
 }
 

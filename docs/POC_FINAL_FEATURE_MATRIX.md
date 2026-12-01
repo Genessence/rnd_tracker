@@ -136,3 +136,15 @@ No row describes production capability. Test paths are relative to `tests/`; scr
 | Project Incharge / PMO role | – | – | Possible extra role | Project field only | REQUIRES CLIENT CONFIRMATION | – | – | Client left blank |
 | Mobile native app / offline | – | – | Field use | Responsive web only | OUT OF SCOPE | – | 36 | – |
 | Production hosting, monitoring, security review | – | – | Operation | None | OUT OF SCOPE | – | – | – |
+
+## Phase 05.1 additions
+
+| Feature | Persona | Route | Business purpose | Implemented behaviour | Classification | Test coverage | Screenshot | Limitation |
+|---|---|---|---|---|---|---|---|---|
+| Light / Dark / System appearance | All | Sidebar › Appearance | Comfortable viewing; meeting-room displays | Per-browser preference; survives reload, persona switch, reset, scenarios | INTERACTIVE | phase051 (unit, e2e) | phase05_1/14 | System follows the OS live |
+| Semantic colour system | All | All | Recognise good / at-risk / late at a glance | Token families with measured contrast; unknown never green | INTERACTIVE | phase051 | phase05_1/* | — |
+| Central Dashboard (5 tabs) | Head, TL, supporting lead, Management | /dashboard | One place for performance analytics | Derived from shared state; drill-downs reconcile with /projects | INTERACTIVE | phase051 | phase05_1/03–07, 21 | No historical trends (no data before 13 Oct) |
+| Commitment reliability (first vs latest) | Head, Management | /dashboard?tab=dependencies | Promise-keeping without hiding revisions | Delivered requests with an accepted date | PARTIAL | phase051 | phase05_1/05 | Few delivered records in the demo |
+| Lab utilisation | Head, Management | /dashboard?tab=resources | Lab capacity use | Booking counts + 13 Oct deck history only | REQUIRES CLIENT CONFIRMATION | — | phase05_1/06 | Availability is a demo rule; no utilisation claimed |
+| Contextual action banners | Head, TL, engineer, supporting lead, DQA, lab lead | Home pages | Show what needs doing first | One banner per page from its own queue | INTERACTIVE | phase051 | phase05_1/01, 15–20 | — |
+| Decision-first Control Tower | Head | /tower | Interventions without analytics noise | Banner, Needs action / Following up / Resolved, inbox | INTERACTIVE | phase051 e2e | phase05_1/01 | — |

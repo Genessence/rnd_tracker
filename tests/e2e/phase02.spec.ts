@@ -25,7 +25,7 @@ test('non-head cannot act on the head decision inbox', async ({ page }) => {
 
   // Management: sees the inbox, every decision control in the drawer is disabled with the view-only reason.
   await as(page, 'Management');
-  await expect(page).toHaveURL(/#\/portfolio/);
+  await expect(page).toHaveURL(/#\/dashboard/); // Phase 05.1: Management's home is the Dashboard
   await page.goto('/#/tower');
   await expect(page).toHaveURL(/#\/tower/);
   const inbox = page.getByRole('region', { name: 'Decision inbox' });

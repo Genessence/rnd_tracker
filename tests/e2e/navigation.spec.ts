@@ -18,17 +18,18 @@ test.beforeEach(async ({ page }) => {
 
 type Home = [persona: string, url: RegExp, active: string, items: string[]];
 const HOMES: Home[] = [
-  ['R&D head', /#\/tower$/, 'Control Tower', ['Control Tower', 'Projects', 'Approvals', 'Requests', 'Teams', 'Labs', 'Delay ledger', 'Meetings']],
+  // Phase 05.1: Dashboard added for the head, team leads, supporting leads and Management (Management's new home).
+  ['R&D head', /#\/tower$/, 'Control Tower', ['Control Tower', 'Dashboard', 'Projects', 'Approvals', 'Requests', 'Teams', 'Delay ledger', 'Meetings', 'Labs']],
   ['RAC engineer', /#\/my-day$/, 'My Day', ['My Day', 'My projects', 'My requests', 'Meetings']],
   ['DQA approver', /#\/approvals$/, 'Approvals', ['Approvals', 'My Day', 'Requests', 'Projects', 'Delay ledger']],
   // The lab lead's home is the Labs board; his team workspace comes second.
   ['Lab lead', /#\/labs$/, 'Labs', ['Labs', 'Team workspace', 'Incoming requests', 'Team tasks', 'My Day', 'Projects', 'Workload']],
-  ['Management', /#\/portfolio$/, 'Portfolio', ['Portfolio', 'Projects', 'Delay ledger']],
+  ['Management', /#\/dashboard$/, 'Dashboard', ['Dashboard', 'Portfolio', 'Delay ledger']],
 ];
 // Team leads' homes share their route with "Team tasks" / "Workload" (same path, different ?view=).
 const TEAM_HOMES: Home[] = [
-  ['RAC team leader', /#\/team\/rac$/, 'Team workspace', ['Team workspace', 'My Day', 'Projects', 'Team tasks', 'Requests', 'Workload', 'Labs', 'Delay ledger', 'Meetings']],
-  ['Electronics software lead', /#\/team\/electronics$/, 'Team workspace', ['Team workspace', 'Incoming requests', 'Team tasks', 'My Day', 'Projects', 'Workload', 'Labs']],
+  ['RAC team leader', /#\/team\/rac$/, 'Team workspace', ['Team workspace', 'Dashboard', 'My Day', 'Projects', 'Team tasks', 'Requests', 'Workload', 'Delay ledger', 'Meetings', 'Labs']],
+  ['Electronics software lead', /#\/team\/electronics$/, 'Team workspace', ['Team workspace', 'Dashboard', 'Incoming requests', 'Team tasks', 'My Day', 'Projects', 'Workload', 'Labs']],
 ];
 /** APP BUG (src/app/Shell.tsx:110): NavLink falls back to its own aria-current="page" when passed undefined, and NavLink
  *  ignores the query, so on /team/rac every item to /team/rac[?view=…] is marked current (3 items instead of 1). The

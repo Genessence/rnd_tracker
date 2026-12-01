@@ -169,7 +169,7 @@ function ReviewPanel({ project: p, r, canEdit }: { project: Project; r: GateRead
 
 // ---- Approval history -----------------------------------------------------------------------------------------
 
-const DOT = { success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', neutral: 'bg-foreground-tertiary' } as const;
+const DOT = { success: 'bg-success-indicator', warning: 'bg-warning-indicator', danger: 'bg-danger-indicator', neutral: 'bg-neutral-indicator' } as const;
 
 export function History({ project: p, stage }: { project: Project; stage: StageCode }) {
   const decisions = useStore((s) => s.decisions);

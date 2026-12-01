@@ -52,6 +52,8 @@ export function canAccessRoute(s: Pick<DomainState, 'people'>, personId: string,
   if (!me) return true; // unknown persona (stale save): nothing to protect, avoid a redirect loop
   if (path.startsWith('/tower')) return isHead(me) || isViewOnly(me);
   if (path.startsWith('/ledger')) return canSeeLedger(s, personId);
+  // Phase 05.1: organisation analytics for the head, Management (read-only) and team leads (own team by default).
+  if (path.startsWith('/dashboard')) return isHead(me) || isViewOnly(me) || me.role === 'TEAM_LEADER';
   return true;
 }
 

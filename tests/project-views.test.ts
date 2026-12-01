@@ -7,7 +7,7 @@ import { selectExceptions } from '../src/store/selectors';
 import {
   BOARD_GROUPS, boardGroup, buildProjectRows, byBoardOrder, filterRows, groupRows, NO_FILTER, readView, writeView,
 } from '../src/features/project/views/rows';
-import { portfolioKpis } from '../src/features/portfolio/PortfolioPage';
+import { healthCounts } from '../src/features/dashboard/model';
 import type { Project } from '../src/domain/types';
 
 const s = () => useStore.getState();
@@ -92,10 +92,13 @@ describe('filters and portfolio counts', () => {
     expect(filterRows(all, { ...NO_FILTER, q: 'mhi 2028' }, today).map((r) => r.p.id)).toContain('prj-rac-01');
   });
 
-  it('health tiles split by source and add up with hold and stopped to the total', () => {
-    const k = portfolioKpis(rows());
-    expect(k.green.n + k.amber.n + k.red.n + k.hold + k.stopped).toBe(k.total);
-    for (const t of [k.green, k.amber, k.red]) expect(t.calculated + t.deck + t.override).toBe(t.n);
+  it('health buckets (Phase 05.1, moved from Portfolio to the Dashboard) add up to the total; deck-only health is Unknown, never On track', () => {
+    const r = rows();
+    const k = healthCounts(r);
+    expect(k.green + k.amber + k.red + k.hold + k.unknown + k.stopped).toBe(k.total);
+    expect(r.filter((x) => x.health.source === 'deck' && x.group !== 'ON_HOLD' && x.group !== 'STOPPED')).toHaveLength(k.unknown);
+    expect(filterRows(r, { ...NO_FILTER, health: 'green' }, s().demoToday).every((x) => x.health.source !== 'deck' && x.group !== 'ON_HOLD')).toBe(true);
+    expect(filterRows(r, { ...NO_FILTER, health: 'green' }, s().demoToday)).toHaveLength(k.green);
   });
 });
 
@@ -132,8 +135,8 @@ describe('view preference', () => {
 });
 
 describe('Portfolio page (render)', () => {
-  it('renders read-only for Management with KPIs, both views and reporting', async () => {
-    const { render, screen, fireEvent, cleanup, within } = await import('@testing-library/react');
+  it('renders read-only for Management: project exploration only (KPIs and reporting moved to the Dashboard in 05.1)', async () => {
+    const { render, screen, fireEvent, cleanup } = await import('@testing-library/react');
     const { createElement } = await import('react');
     const { MemoryRouter } = await import('react-router-dom');
     const { PortfolioPage } = await import('../src/features/portfolio/PortfolioPage');
@@ -142,13 +145,13 @@ describe('Portfolio page (render)', () => {
     s().setPersona(mgmt.id);
     render(createElement(MemoryRouter, null, createElement(PortfolioPage)));
     expect(screen.getByRole('heading', { level: 1, name: 'Portfolio' })).toBeTruthy();
-    for (const l of ['Total projects', 'On track', 'At risk', 'Delayed', 'On hold', 'Unknown health']) expect(within(screen.getByRole('region', { name: 'Portfolio health' })).getByText(l)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Portfolio health' })).toBeNull();
     expect(screen.getByRole('table', { name: 'Projects' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /new project/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Board' }));
     expect(screen.getByRole('region', { name: 'Project board' })).toBeTruthy();
     expect(readView('ct.portfolio.view')).toBe('board');
-    expect(screen.getByText('Root-cause delays by department')).toBeTruthy();
+    expect(screen.queryByText('Root-cause delays by department')).toBeNull();
     cleanup();
   }, 30_000); // full render of 60 rows + reporting is slow under a parallel suite
 });

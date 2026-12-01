@@ -22,6 +22,7 @@ const RequestsPage = lazy(() => import('../features/requests/RequestsPage').then
 const PortfolioPage = lazy(() => import('../features/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioPage })));
 const ApprovalsPage = lazy(() => import('../features/approvals/ApprovalsPage').then((m) => ({ default: m.ApprovalsPage })));
 const LabsPage = lazy(() => import('../features/labs/LabsPage').then((m) => ({ default: m.LabsPage })));
+const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const ProgrammePage = lazy(() => import('../features/programme/ProgrammePage').then((m) => ({ default: m.ProgrammePage })));
 
 function Home() {
@@ -55,6 +56,7 @@ export function App() {
           <Route path="/outbox" element={<OutboxPage />} />
           <Route path="/ledger" element={<LedgerPage />} />
           <Route path="/requests" element={<RequestsPage />} />
+          <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/portfolio" element={<PortfolioPage />} />
           <Route path="/approvals" element={<ApprovalsPage />} />
           <Route path="/labs" element={<LabsPage />} />

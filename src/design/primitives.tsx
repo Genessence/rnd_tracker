@@ -3,7 +3,7 @@ import * as RDialog from '@radix-ui/react-dialog';
 import * as RTabs from '@radix-ui/react-tabs';
 import clsx from 'clsx';
 import { X } from 'lucide-react';
-import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type ComponentType, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 
 export { clsx as cx };
 
@@ -84,7 +84,7 @@ const BADGE = {
   danger: 'border-danger-border bg-danger-soft text-danger',
   info: 'border-info-border bg-info-soft text-info',
 } as const;
-const DOT = { neutral: 'bg-neutral', success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', info: 'bg-info' } as const;
+const DOT = { neutral: 'bg-neutral-indicator', success: 'bg-success-indicator', warning: 'bg-warning-indicator', danger: 'bg-danger-indicator', info: 'bg-info-indicator' } as const;
 
 /** Small status label. Text is always visible, so colour is never the only signal. */
 export function Badge({ tone = 'neutral', children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
@@ -179,7 +179,7 @@ export function EmptyState({ children, action, className }: { children: ReactNod
  *  Children are KpiTile / ActionCard (or a wrapper div around one). */
 export function KpiStrip({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
   return (
-    <section aria-label={label} className={clsx('kpi-row flex flex-wrap gap-px overflow-hidden rounded-card border border-border bg-border [&>*]:h-auto [&>*]:min-w-[148px] [&>*]:flex-1', className)}>
+    <section aria-label={label} className={clsx('kpi-row flex flex-wrap gap-px overflow-hidden rounded-card border border-border-kpi bg-border-kpi [&>*]:h-auto [&>*]:min-w-[148px] [&>*]:flex-1', className)}>
       {children}
     </section>
   );
@@ -302,5 +302,46 @@ export function SimulatedTag({ label = 'Simulated', className, title }: { label?
     >
       {label}
     </span>
+  );
+}
+
+// ---- ActionBanner (Phase 05.1) -----------------------------------------------------------------------------
+type BannerTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+const BANNER: Record<BannerTone, { box: string; icon: string }> = {
+  neutral: { box: 'border-border-kpi bg-surface', icon: 'text-foreground-secondary' },
+  info: { box: 'border-info-border bg-info-soft', icon: 'text-info' },
+  success: { box: 'border-success-border bg-success-soft', icon: 'text-success' },
+  warning: { box: 'border-warning-border bg-warning-soft', icon: 'text-warning' },
+  danger: { box: 'border-danger-border bg-danger-soft', icon: 'text-danger' },
+};
+export interface BannerAction { label: string; onClick?: () => void; href?: string }
+
+/** The one contextual banner a page may show: what needs doing (a count from real state), one factual line, one
+ *  primary action. Below the page title, above KPI strips. Never decorative, never shown without a reason. */
+export function ActionBanner({ tone = 'neutral', title, detail, icon: Icon, action, secondary, className }: {
+  tone?: BannerTone; title: ReactNode; detail?: ReactNode;
+  icon?: ComponentType<{ size?: string | number; className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+  action?: BannerAction; secondary?: BannerAction; className?: string;
+}) {
+  const t = BANNER[tone];
+  const btn = (a: BannerAction, variant: 'primary' | 'secondary' | 'ghost') => a.href
+    ? <a href={a.href} className={button(variant)}>{a.label}</a>
+    : <button type="button" onClick={a.onClick} className={button(variant)}>{a.label}</button>;
+  return (
+    <section role="region" aria-label="Attention" className={clsx('flex flex-col gap-3 rounded-card border px-4 py-3 sm:flex-row sm:items-center', t.box, className)}>
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        {Icon && <Icon size={18} aria-hidden className={clsx('mt-0.5 shrink-0', t.icon)} />}
+        <div className="min-w-0">
+          <p className="text-panel text-foreground">{title}</p>
+          {detail && <p className="text-table text-foreground-secondary">{detail}</p>}
+        </div>
+      </div>
+      {(action || secondary) && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          {secondary && btn(secondary, 'ghost')}
+          {action && btn(action, tone === 'neutral' ? 'secondary' : 'primary')}
+        </div>
+      )}
+    </section>
   );
 }

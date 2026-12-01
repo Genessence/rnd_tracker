@@ -2,8 +2,10 @@
 // sees gates awaiting the final decision. Queue rules: ./queue.ts. Actions go through store.decideException.
 import { useMemo, useState } from 'react';
 import { ReworkPicker } from '../gate/ReworkPicker';
+import { ShieldCheck } from 'lucide-react';
+import { approvalsBanner } from '../banners';
 import { Link } from 'react-router-dom';
-import { Badge, button, cx, DECISION_STATUS, Drawer, EmptyState, GATE_OUTCOME, Input, PageHeader, Panel, RagDot, Segmented, Select, table, Textarea } from '../../design';
+import { ActionBanner, Badge, button, cx, DECISION_STATUS, Drawer, EmptyState, GATE_OUTCOME, Input, PageHeader, Panel, RagDot, Segmented, Select, table, Textarea } from '../../design';
 import { check } from '../../domain/access';
 import { stageLabel } from '../../domain/gate';
 import { addWorkingDays } from '../../lib/dates';
@@ -40,6 +42,12 @@ export function ApprovalsPage() {
   return (
     <>
       <PageHeader title="Approvals" />
+      {(() => {
+        // Phase 05.1: co-approvers (DQA, team leads) see what waits for them; the head decides from the Control Tower.
+        const b = mode === 'co' ? approvalsBanner({ deliverables: toReview.length, gates: queues.pending?.length ?? 0 }) : null;
+        return b && <ActionBanner className="mb-4" tone={b.tone} icon={ShieldCheck} title={b.title} detail={b.detail}
+          action={{ label: b.action, onClick: () => setPicked(toReview.length ? 'deliverables' : 'pending') }} />;
+      })()}
       <div className="mb-4 overflow-x-auto">
         <Segmented label="Queue" value={view} onChange={setPicked}
           options={VIEWS[mode].map((v) => ({ value: v.value, label: <>{v.label} <span className="tabular-nums text-foreground-tertiary">{v.value === 'deliverables' ? toReview.length : queues[v.value]?.length ?? 0}</span></> }))} />

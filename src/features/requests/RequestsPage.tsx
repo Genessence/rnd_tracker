@@ -229,7 +229,7 @@ function RequestDetail({ r }: { r: Request }) {
           <ol className="mt-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${STEPS.length}, minmax(0, 1fr))` }} aria-label="Progress">
             {STEPS.map((label, i) => (
               <li key={label} title={label} aria-current={i === current ? 'step' : undefined}
-                className={cx('h-1.5 rounded-full', i < current ? 'bg-foreground' : i === current ? 'bg-info' : 'bg-border')}>
+                className={cx('h-1.5 rounded-full', i < current ? 'bg-success-indicator' : i === current ? 'bg-info-indicator' : 'bg-border')}>
                 <span className="sr-only">{label}: {i < current ? 'done' : i === current ? 'next' : 'to do'}</span>
               </li>
             ))}

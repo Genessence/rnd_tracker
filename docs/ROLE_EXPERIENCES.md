@@ -97,6 +97,20 @@ An update made once (an engineer moves a forecast, a department commits a date) 
   - Head: Go, Conditional go, Hold, Recycle, Stop (head only).
   - The project advances only on the head's Go.
 
+## Dashboard (Phase 05.1, `src/features/dashboard/*`)
+The central analytics workspace for the head, team leads (own team by default), supporting leads and Management (its home). Overview, Delivery, Dependencies, Resources and Governance tabs on the shared project filters. Definitions: `docs/DASHBOARD_ANALYTICS.md`. Engineers and DQA keep their operational homes.
+
+**Action banners (05.1).** One per page from the page's own queue:
+- **Head:** Control Tower, "n decisions need your attention", by category.
+- **Team lead:** "n items require your intervention" from Needs attention.
+- **Supporting lead:** "n requests awaiting your response".
+- **Engineer:** overdue, else due today.
+- **DQA:** "n approvals pending".
+- **Lab lead:** booking conflicts.
+- **Management:** none.
+
+The Control Tower is decision-first: banner, Needs action / Following up / Resolved, inbox. Portfolio analytics moved to the Dashboard.
+
 ## Management: Portfolio (`src/features/portfolio/*`)
 
 - **Read-only.** Management can navigate, search, filter, inspect and export. Every mutating action is refused by the permission layer.

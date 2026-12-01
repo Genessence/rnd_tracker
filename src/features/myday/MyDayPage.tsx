@@ -2,13 +2,14 @@
 // Each row: one-click completion, one contextual action, the rest in an overflow menu; details in the shared drawer.
 // `?phone=1` renders it inside a 390 px device frame for presenting on a laptop.
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Check, Mail, MessageSquarePlus, MoreHorizontal, Smartphone, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, Mail, MessageSquarePlus, MoreHorizontal, Smartphone, X } from 'lucide-react';
+import { myDayBanner } from '../banners';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { Avatar, PageHeader } from '../../app/Shell';
 import {
-  Badge, button, cx, DatePair, Dialog, EmptyState, Field, IconButton, Input, Panel, PriorityBadge, RagDot, Segmented, Select,
+  ActionBanner, Badge, button, cx, DatePair, Dialog, EmptyState, Field, IconButton, Input, Panel, PriorityBadge, RagDot, Segmented, Select,
   StatusBadge, TASK_STATUS, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, WaitingChip,
 } from '../../design';
 import { canSeeProject, check, type Permission } from '../../domain/access';
@@ -128,6 +129,15 @@ function MyWork({ phone }: { phone: boolean }) {
         </div>
       )}
       <div className={cx('flex flex-col gap-6', phone ? 'flex-1 overflow-y-auto px-3 pb-24 pt-3' : '')}>
+        {(() => {
+          // Phase 05.1: one banner from the same groups the list shows (all open work, not the current view).
+          const all = groupMyDay(owned, today, 'all');
+          const b = myDayBanner({ overdue: all.overdue.length, dueToday: all.today.length });
+          if (!b) return null;
+          const target = all.overdue.length ? 'overdue' : 'today';
+          return <ActionBanner tone={b.tone} icon={b.tone === 'danger' ? AlertTriangle : CalendarClock} title={b.title} detail={b.detail}
+            action={{ label: b.action, onClick: () => { setView('all'); requestAnimationFrame(() => document.getElementById(`mdg-${target}`)?.scrollIntoView({ block: 'start' })); } }} />;
+        })()}
         <div className={cx('flex flex-wrap items-center gap-3', phone && 'flex-col items-stretch')}>
           <Segmented label="View" value={view} options={VIEWS} onChange={setView} className={phone ? 'self-start' : undefined} />
           <QuickAdd />

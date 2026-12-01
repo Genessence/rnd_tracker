@@ -9,7 +9,7 @@ Front-end-only demo of an R&D project and stage-gate tracker for Amber's R&D tea
 - HashRouter only. `npm run build` must produce static files that work from any host.
 - Domain logic (rules, scheduler, generator, ledger, MOM extractor) is pure TypeScript in src/domain with Vitest tests. UI never computes rules itself.
 - Do not edit files in /seed by hand. Derive everything else from them.
-- No stock component kits (MUI, Ant, etc.). Light theme only. Do not copy the colours or layout of the deck mock-ups or of other client portals.
+- No stock component kits (MUI, Ant, etc.). One design system with Light and Dark variants (Phase 05.1; tokens only, never theme-specific classes in features). Do not copy the colours or layout of the deck mock-ups or of other client portals.
 - Anything that fakes an integration (Teams, Outlook, transcripts, AQMS, Teamcenter) shows a SimulatedTag.
 - Seed emails are fake (*.demo@example.com); keep them fake.
 
@@ -52,3 +52,10 @@ Read `docs/DESIGN_SYSTEM.md` first; `#/styleguide` is the live reference.
 - Corrective work: one open corrective task per deliverable; evidence or resubmission never closes it; approval does. Submitted evidence is superseded, never deleted.
 - One stage inspector per project (header `?stage=`); Hold/Resume only in the project header.
 - `npm test`, `npm run e2e` (incl. `tests/e2e/phase05.spec.ts`) and the collateral sweep must pass before a phase is done.
+
+## Appearance, colour and analytics contract (Phase 05.1; `docs/PHASE_05_1_REPORT.md`, `docs/DASHBOARD_ANALYTICS.md`)
+- One design system, Light and Dark variants: colours only from semantic tokens in `src/design/tokens.css` (`:root` and `:root[data-theme='dark']`). Appearance (Light / Dark / System) is a per-browser preference (`src/app/theme.ts`, key `rd-appearance`), never demo data. Never invert the logo; it sits on `--logo-plate`.
+- Semantic colour: success = on track / completed / approved / resolved; warning = at risk / pending / pressure; danger = delayed / overdue / overload; info = in progress / current stage / under review; neutral = not started / on hold / unknown / no schedule. Unknown health is never green. Status text needs 4.5:1, indicators 3:1, in both themes.
+- KPI strips use `border-kpi` (visible borders and dividers). KPI values are coloured only when the metric has a business meaning (`tone` ok / risk / late / wait); neutral counts stay neutral.
+- Analytics live on `#/dashboard` only (pure selectors in `src/features/dashboard/model.ts`; health buckets via `healthBucket`). Operational pages keep action counts; every clickable count opens a list with the same number. No fabricated trends; show a no-data state.
+- Operational pages are action-first: at most one `ActionBanner` per page, below the title, counted from the page's own queue; none when nothing waits; none for Management.

@@ -1,6 +1,6 @@
 # R&D Control Tower design system
 
-One light theme, Geist-inspired, for a manufacturing execution workspace. This document is the contract for every UI change. Code lives in `src/design/` (`tokens.css`, `primitives.tsx`, `domain.tsx`) and `tailwind.config.ts`. The live reference is `#/styleguide`.
+One design system with Light and Dark variants (Phase 05.1), Geist-inspired, for a manufacturing execution workspace. This document is the contract for every UI change. Code lives in `src/design/` (`tokens.css`, `primitives.tsx`, `domain.tsx`) and `tailwind.config.ts`. The live reference is `#/styleguide`.
 
 ## 1. Philosophy
 
@@ -199,3 +199,59 @@ WCAG 2.2 AA: text 4.5:1, control edges and focus 3:1, visible focus, targets ≥
 - Timeline/Gantt (`src/features/timeline`): neutral grid, thin bars; baseline = outline, forecast = solid neutral (status colour only for late/critical), committed = tick, actual = marker, milestone = diamond; dependency links thin neutral SVG lines; scroll inside the container only; sticky name column.
 - Wizard: one `Dialog` (lg) with a step nav; one primary per step; inline `role="alert"` errors.
 - Evidence: always with `SimulatedTag`.
+
+## Phase 05.1: Light and Dark, semantic colour, KPI borders, banners
+
+**Themes.**
+- One token set with a dark variant under `:root[data-theme='dark']` (`tokens.css`).
+- `src/app/theme.ts` resolves Light / Dark / System and sets `data-theme` and `color-scheme`.
+- `index.html` applies the saved theme before first paint.
+- The Appearance control sits at the bottom of the sidebar (expanded, rail and drawer).
+- Features never use theme-specific classes.
+- The logo sits on `--logo-plate` in dark mode and is never inverted.
+- Exports keep their own document styling.
+
+**Semantic families.** Each family (success, warning, danger, info, neutral) provides:
+- text (`text-success`, …): ≥ 4.5:1 on surface and on its soft tint, in both themes;
+- `-indicator` (dots, bars, chart fills, stage fills): ≥ 3:1 on the surface, and in light mode ≥ 4.5:1 under white text;
+- `-soft` (subtle backgrounds);
+- `-border`.
+
+Measured values are in `docs/PHASE_05_1_REPORT.md` §14.
+
+| Meaning | Family |
+|---|---|
+| On track, completed, approved, fulfilled, resolved, within capacity | success |
+| At risk, approaching, pending intervention, following up, above capacity | warning |
+| Delayed, overdue, milestone breach, critical blocker, overdue commitment, overload (R5) | danger |
+| In progress, current stage, submitted, under review | info |
+| Not started, upcoming, on hold, stopped, unknown health, no schedule | neutral |
+
+Colour is never the only signal; the label stays. Do not colour whole cards; use text, dots, bars, thin semantic borders and soft backgrounds.
+
+**Stage rail.**
+- Plan-backed completed stages are green.
+- Stages "passed" only by inference from the imported deck stage (no plan) stay neutral, and the tooltip says so.
+- The current stage is blue, upcoming stages are outlined, skipped stages are dashed.
+
+**KPI.**
+- `KpiStrip` has a visible 1px outer border and dividers (`border-kpi`: light #d4d4d4, dark #404040).
+- `KpiTile` options:
+  - `tone` ok / risk / late / wait for metrics with a business meaning;
+  - `href` or `onClick` for a drill-down;
+  - `selected` for the list showing;
+  - `emphasis` for the first thing to review (a 3px semantic bar).
+- Two uses: the compact operational strip (Tower, Team, Approvals) and analytical strips (Dashboard), on the same component.
+
+**ActionBanner** (`primitives.tsx`):
+- tones neutral, info, success, warning, danger;
+- props: title, optional factual detail, icon, one primary action, optional secondary;
+- at most one per page, below the title and above the KPI strip, counted from the page's own queue;
+- none when nothing waits, and none for Management.
+
+**Charts.**
+- Neutral bars unless the series is a status.
+- Semantic indicator colours.
+- Theme-aware (CSS variables).
+- No gradients, 3D, rainbow palettes or decorative animation.
+- Every chart's counts are readable as text, and clickable only where a filtered list exists.

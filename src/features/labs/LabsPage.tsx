@@ -1,9 +1,11 @@
 // #/labs: lab capacity (Phase 04, 4J). A documented POC demo, not a LIMS: demo availability comes from a fixed rule
 // (src/domain/labs.ts), never from the seed's September booked %, which is shown as history only.
+import { AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { labBanner } from '../banners';
 import { Link } from 'react-router-dom';
 import {
-  Badge, button, cx, Dialog, EmptyState, Field, Input, LAB_BOOKING_STATUS, PageHeader, Panel, Segmented, Select, SimulatedTag, table, Textarea,
+  ActionBanner, Badge, button, cx, Dialog, EmptyState, Field, Input, LAB_BOOKING_STATUS, PageHeader, Panel, Segmented, Select, SimulatedTag, table, Textarea,
 } from '../../design';
 import { canSeeProject, check, type Permission, type Target } from '../../domain/access';
 import { bookingOn, demoWindow, nextFreeSlot, requestConflicts, slotDays, slotText } from '../../domain/labs';
@@ -22,15 +24,21 @@ type Form = { kind: 'request' } | { kind: 'move' | 'cancel'; b: LabBooking };
 
 export function LabsPage() {
   const raiseDenied = useDenied('raiseRequest');
+  const coordDenied = useDenied(...COORD);
+  const conflicts = useStore((s) => s.labBookings.filter((b) => b.state === 'REQUESTED' && requestConflicts(s.labBookings, b).length).length);
   const [form, setForm] = useState<Form | null>(null);
+  // Phase 05.1: the lab coordinator's one banner: requested slots that overlap a booking.
+  const banner = coordDenied ? null : labBanner(conflicts);
   return (
     <>
       <PageHeader title="Labs" subtitle={<SimulatedTag label="Demo availability" />}
         actions={<button type="button" className={button('primary')} disabled={!!raiseDenied} title={raiseDenied || undefined} onClick={() => setForm({ kind: 'request' })}>Request slot</button>} />
+      {banner && <ActionBanner className="mb-4" tone={banner.tone} icon={AlertTriangle} title={banner.title}
+        action={{ label: banner.action, onClick: () => document.getElementById('lab-bookings')?.scrollIntoView({ block: 'start' }) }} />}
       <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-6">
           <BookingGrid />
-          <Bookings onForm={setForm} />
+          <div id="lab-bookings" className="scroll-mt-20"><Bookings onForm={setForm} /></div>
         </div>
         <LabHistory />
       </div>

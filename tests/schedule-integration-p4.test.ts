@@ -33,7 +33,7 @@ describe('graphs and stage plan backfill', () => {
   it('prj-rac-01 and the FULL_NPD demo models have a graph; other projects do not', () => {
     const withGraph = s().projects.filter((p) => projectDependencies(p).length).map((p) => p.id);
     // + the FULL_NPD demo schedules (Phase 05, src/domain/demoData.ts); TOOLING / INFRA and imported projects have none.
-    expect([...withGraph].sort()).toEqual([SHOWCASE_PROJECT_ID, ...DEMO_MODEL_IDS, 'prj-rac-04', 'prj-cac-06', 'prj-duct-02', 'prj-rac-03', 'prj-cac-01'].sort());
+    expect([...withGraph].sort()).toEqual([SHOWCASE_PROJECT_ID, ...DEMO_MODEL_IDS, 'prj-rac-04', 'prj-cac-06', 'prj-duct-02', 'prj-rac-03', 'prj-cac-01', 'prj-apwd-06', 'prj-duct-09'].sort()); // + 05.1 on-track demo schedules
     const sch = projectSchedule(rac(), s())!;
     expect(sch.stageBasis).toMatchObject({ DV: 'complete' });
     expect(sch.criticalPath.DV).not.toBeNull();
