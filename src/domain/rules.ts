@@ -1,9 +1,12 @@
 // Rules engine (plan section 8): evaluate(state, demoToday) -> Exception[], plus request-date propagation. Pure.
 import { addDays, addWorkingDays, daysBetween, fmtShort, weekStart, workingDaysBetween } from '../lib/dates';
 import { isOpen, isWaitingOnHead, personLoad } from './metrics';
+import { projectDependencies, projectHealth } from './health';
+import { isRequestBlocking } from './requests';
+import { activityRef, planToScheduleInput, recomputeForecasts } from './schedule';
 import type { DateChange, DomainState, Exception, PlanActivity, Project, Request, Task } from './types';
 
-type RuleState = Pick<DomainState, 'settings' | 'teams' | 'people' | 'projects' | 'tasks' | 'requests' | 'decisions'>;
+export type RuleState = Pick<DomainState, 'settings' | 'teams' | 'people' | 'projects' | 'tasks' | 'requests' | 'decisions'>;
 
 export const headId = (s: Pick<DomainState, 'people'>) => s.people.find((p) => p.role === 'HEAD')?.id ?? '';
 export const leaderOf = (s: Pick<DomainState, 'teams'>, teamId: string) =>
@@ -28,19 +31,24 @@ export function recordsOnBehalf(s: Pick<DomainState, 'teams' | 'people'>, r: Req
  * project's next milestone or the project is red. ponytail: one approver, the head replaces the lead in those
  * cases (the lead is copied); make it a two-step chain if Amber wants both sign-offs recorded.
  */
-export function dateChangeApprover(s: Pick<DomainState, 'teams' | 'people' | 'projects'>, task: Task | undefined, proposedDate?: string): string {
+export function dateChangeApprover(
+  s: Pick<DomainState, 'teams' | 'people' | 'projects' | 'tasks' | 'demoToday' | 'settings'>,
+  item: { projectId?: string | null; teamId: string } | undefined,
+  proposedDate?: string,
+): string {
   const head = headId(s);
-  if (!task) return head;
-  const p = s.projects.find((x) => x.id === task.projectId);
+  if (!item) return head;
+  const p = s.projects.find((x) => x.id === item.projectId);
   const pastMilestone = !!p?.nextMilestoneDate && !!proposedDate && proposedDate > p.nextMilestoneDate;
-  if (p?.rag === 'red' || pastMilestone) return head;
-  return leaderOf(s, task.teamId) || head;
+  if ((p && projectHealth(p, s).effective === 'red') || pastMilestone) return head;
+  return leaderOf(s, item.teamId) || head;
 }
 
 export function evaluate(state: RuleState, demoToday: string): Exception[] {
   const { settings: cfg, projects, tasks } = state;
   const head = headId(state);
   const projectById = new Map(projects.map((p) => [p.id, p]));
+  const red = new Set(projects.filter((p) => projectHealth(p, { tasks, requests: state.requests, settings: cfg, demoToday }).effective === 'red').map((p) => p.id));
   const out: Exception[] = [];
   const add = (e: Exception) => out.push(e);
 
@@ -56,6 +64,7 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
   }));
   const r2Activities = new Set<string>(); // R2 only looks at the project's current stage
   for (const p of projects) {
+    if (p.status === 'DRAFT') continue; // drafts are not live work
     for (const a of p.plan ?? []) {
       if (a.status === 'DONE') continue;
       const id = `${p.id}:${a.activityId}`;
@@ -78,7 +87,7 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
       const base = { ruleId: 'R1' as const, entityId: it.id, teamId: it.teamId, title: it.title,
         detail: `Forecast ${fmtShort(it.forecast)} is ${slip}d past committed ${fmtShort(it.committed)}`, since: addDays(it.committed, cfg.r1SlipDays + 1) };
       add({ ...base, id: `R1:${it.id}:${it.forecast}`, routedToId: leaderOf(state, it.teamId) });
-      if (it.project?.rag === 'red') add({ ...base, id: `R1:${it.id}:${it.forecast}:head`, routedToId: head });
+      if (it.project && red.has(it.project.id)) add({ ...base, id: `R1:${it.id}:${it.forecast}:head`, routedToId: head });
     }
     // R2: forecast later than the project's next (mother) milestone -> project owner, then the head.
     const p = it.project;
@@ -145,7 +154,7 @@ export function evaluate(state: RuleState, demoToday: string): Exception[] {
 // Propagation: a request's committed date later than a linked item's forecast moves the item to request
 // date + 1 working day, logged as WAITING_DEPT and attributed to whoever the request's own latest change blamed.
 
-type PropState = Pick<DomainState, 'tasks' | 'projects' | 'dateChanges'>;
+type PropState = Pick<DomainState, 'tasks' | 'projects' | 'dateChanges'> & { requests?: Request[] };
 export interface PropagationCtx {
   byId: string;
   at: string;
@@ -166,6 +175,8 @@ export function cascadePlan(
   attributedTo: string,
   ctx: PropagationCtx,
   changes: DateChange[],
+  /** The change that moved plan[fromIndex]; every pushed activity is linked to it (originId). */
+  originId?: string,
 ): PlanActivity[] {
   const next = [...plan];
   for (let i = fromIndex + 1; i < next.length; i++) {
@@ -174,8 +185,47 @@ export function cascadePlan(
     if (a.status === 'DONE' || a.forecastEnd > prev.forecastEnd) break;
     const to = addWorkingDays(prev.forecastEnd, 1);
     changes.push({ id: ctx.nextId(), entity: 'activity', entityId: `${projectId}:${a.activityId}`, field: 'forecast',
-      from: a.forecastEnd, to, reasonCode: 'WAITING_DEPT', note: `Follows ${prev.sNo}`, attributedTo, byId: ctx.byId, at: ctx.at });
+      from: a.forecastEnd, to, reasonCode: 'WAITING_DEPT', note: `Follows ${prev.sNo}`, attributedTo, byId: ctx.byId, at: ctx.at, originId });
     next[i] = { ...a, forecastEnd: to };
+  }
+  return next;
+}
+
+/**
+ * Knock-on forecast moves after plan[i] moved (its move is already applied in `plan`; its DateChange is `rootId`).
+ * - plan[i] in the project's dependency graph (projectDependencies): the Phase 04 scheduler. Only activities driven,
+ *   through the graph, by plan[i] follow; parallel branches stay; done activities never move; baselines never change.
+ *   plan[i]'s own date stays as the caller set it (the owner's / the request's call).
+ * - otherwise (no graph, or the activity's stage has none): the sequential cascade (basis 'none').
+ * Followers: reason WAITING_DEPT, attributed to `attributedTo` (the root's blame), originId = rootId, so the ledger
+ * counts the root once (two-level origin: root → request change or the user's move; follower → root).
+ */
+export function propagatePlan(
+  p: Pick<Project, 'id' | 'templateId'>,
+  plan: PlanActivity[],
+  i: number,
+  attributedTo: string,
+  ctx: PropagationCtx,
+  changes: DateChange[],
+  rootId: string | undefined,
+  requests: Request[] = [],
+): PlanActivity[] {
+  const deps = projectDependencies({ ...p, plan });
+  const ref = activityRef(p.id, plan[i].activityId);
+  const rc = deps.some((d) => d.from === ref || d.to === ref)
+    ? recomputeForecasts(planToScheduleInput(p.id, plan, requests), deps, ctx.at, ref, rootId)
+    : null;
+  if (!rc?.ok || !rc.result.ok) return cascadePlan(p.id, plan, i, attributedTo, ctx, changes, rootId); // no graph, or invalid
+  const rows = rc.result.rows;
+  const index = new Map(plan.map((a, k) => [activityRef(p.id, a.activityId), k]));
+  const next = [...plan];
+  for (const c of rc.changes) {
+    if (c.id === ref) continue;
+    const k = index.get(c.id)!;
+    const pred = plan[index.get(rows[c.id].drivingPredecessorId ?? '') ?? -1];
+    changes.push({ id: ctx.nextId(), entity: 'activity', entityId: c.id, field: 'forecast', from: c.from, to: c.to, reasonCode: 'WAITING_DEPT',
+      note: pred ? `Follows ${pred.sNo}` : 'Dependency', attributedTo, byId: ctx.byId, at: ctx.at, originId: rootId });
+    next[k] = { ...next[k], forecastEnd: c.to };
   }
   return next;
 }
@@ -185,28 +235,167 @@ export function propagateRequestDate(state: PropState, request: Request, ctx: Pr
   if (!date) return state;
   const to = addWorkingDays(date, 1);
   const blame = requestBlame(request, state.dateChanges);
+  // The request's own latest date change caused these moves (none on a first commit: then they are the root cause).
+  const originId = state.dateChanges.filter((c) => c.entity === 'request' && c.entityId === request.id).at(-1)?.id;
   const changes: DateChange[] = [];
   const note = `${request.id} committed ${fmtShort(date)}`;
 
+  // Shared support (Request.affects): every consumer gets the same forecast, but the root cause is counted once.
+  // Primary links (taskId, projectId/activityId, PlanActivity.requestId) keep the Phase 02 behaviour; a consumer linked
+  // only through `affects` points (originId) at the primary consumer's move, so the ledger counts it as a knock-on.
+  // Phase 04: each consumer project then propagates through its own plan (propagatePlan: dependency graph or
+  // sequential cascade); followers point at that consumer's root move.
+  const consumers: { c: DateChange; primary: boolean }[] = [];
   const tasks = state.tasks.map((t): Task => {
-    if (t.id !== request.taskId || t.status === 'DONE' || date <= t.forecastDate) return t;
-    changes.push({ id: ctx.nextId(), entity: 'task', entityId: t.id, field: 'forecast', from: t.forecastDate, to,
-      reasonCode: 'WAITING_DEPT', note, attributedTo: blame, byId: ctx.byId, at: ctx.at });
+    const primary = t.id === request.taskId;
+    if ((!primary && !request.affects?.some((x) => x.taskId === t.id)) || t.status === 'DONE' || date <= t.forecastDate) return t;
+    const c: DateChange = { id: ctx.nextId(), entity: 'task', entityId: t.id, field: 'forecast', from: t.forecastDate, to,
+      reasonCode: 'WAITING_DEPT', note, attributedTo: blame, byId: ctx.byId, at: ctx.at, originId };
+    changes.push(c);
+    consumers.push({ c, primary });
     return { ...t, forecastDate: to, lastUpdatedAt: ctx.at };
   });
 
   const projects = state.projects.map((p): Project => {
     if (!p.plan) return p;
-    const i = p.plan.findIndex((a) => a.requestId === request.id || (request.projectId === p.id && a.activityId === request.activityId));
+    const isPrimary = (a: PlanActivity) => a.requestId === request.id || (request.projectId === p.id && a.activityId === request.activityId);
+    const i = p.plan.findIndex((a) => isPrimary(a) || !!request.affects?.some((x) => x.projectId === p.id && x.activityId === a.activityId));
     if (i < 0) return p;
     const a = p.plan[i];
     if (a.status === 'DONE' || date <= a.forecastEnd) return p;
-    changes.push({ id: ctx.nextId(), entity: 'activity', entityId: `${p.id}:${a.activityId}`, field: 'forecast',
-      from: a.forecastEnd, to, reasonCode: 'WAITING_DEPT', note, attributedTo: blame, byId: ctx.byId, at: ctx.at });
+    const root: DateChange = { id: ctx.nextId(), entity: 'activity', entityId: `${p.id}:${a.activityId}`, field: 'forecast',
+      from: a.forecastEnd, to, reasonCode: 'WAITING_DEPT', note, attributedTo: blame, byId: ctx.byId, at: ctx.at, originId };
+    changes.push(root);
+    consumers.push({ c: root, primary: isPrimary(a) });
     const plan = [...p.plan];
     plan[i] = { ...a, forecastEnd: to };
-    return { ...p, plan: cascadePlan(p.id, plan, i, blame, ctx, changes) };
+    return { ...p, plan: propagatePlan(p, plan, i, blame, ctx, changes, root.id, state.requests) };
   });
 
+  const anchor = (consumers.find((x) => x.primary) ?? consumers[0])?.c;
+  for (const x of consumers) if (!x.primary && x.c !== anchor) x.c.originId = anchor.id;
   return { tasks, projects, dateChanges: [...state.dateChanges, ...changes] };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Inbox: deterministic priority, grouping of the same underlying issue, and follow-up after a decision. Pure.
+//
+// Routing (who sees what) stays in evaluate(). The head only receives: R3 (explicit head decisions, gates, date
+// approvals routed to the head), R2 head copy (milestone-impacting slips), R1 head copy on red projects, R4 head
+// stage (stale ≥ 24 days) and R5 for team leaders' own overload. Routine overdue (R7), R1 on healthy projects,
+// R4 < 24 days and R6 stay with the owner / team lead.
+
+type InboxState = Pick<DomainState, 'tasks' | 'projects' | 'requests' | 'decisions' | 'settings' | 'demoToday'>;
+export interface Priority { score: number; reasons: string[] }
+
+const itemOf = (e: Exception, s: InboxState) => {
+  if (e.entityId.includes(':')) {
+    const [pid, aid] = e.entityId.split(':');
+    const p = s.projects.find((x) => x.id === pid);
+    const a = p?.plan?.find((x) => x.activityId === aid);
+    return a ? { projectId: pid, committed: a.committedEnd, forecast: a.forecastEnd, requestId: a.requestId } : undefined;
+  }
+  const t = s.tasks.find((x) => x.id === e.entityId);
+  return t ? { projectId: t.projectId ?? undefined, committed: t.committedDate, forecast: t.forecastDate,
+    requestId: t.waitingOn && 'requestId' in t.waitingOn ? t.waitingOn.requestId : undefined } : undefined;
+};
+
+/** Explainable score: milestone impact, decision urgency, delay days, project health, age. Highest first. */
+export function exceptionPriority(e: Exception, s: InboxState, red = redProjects(s)): Priority {
+  const parts: [number, string][] = [];
+  const it = itemOf(e, s);
+  const p = it?.projectId ? s.projects.find((x) => x.id === it.projectId) : undefined;
+  const d = s.decisions.find((x) => x.id === e.entityId);
+  if (e.ruleId === 'R2' && it && p?.nextMilestoneDate) {
+    const n = daysBetween(p.nextMilestoneDate, it.forecast);
+    parts.push([40 + Math.min(n, 30), `+${n}d past milestone`]);
+  } else if (e.ruleId === 'R1' && it) {
+    const n = daysBetween(it.committed, it.forecast);
+    parts.push([10 + Math.min(n, 30), `+${n}d slip`]);
+  } else if (e.ruleId === 'R7' && it) {
+    const n = daysBetween(it.forecast, s.demoToday);
+    parts.push([10 + Math.min(n, 30), `${n}d overdue`]);
+  } else if (d) parts.push([d.kind === 'GATE' ? 35 : d.kind === 'DATE_EXTENSION' ? 30 : 25, d.kind === 'GATE' ? 'Gate decision' : d.kind === 'DATE_EXTENSION' ? 'Date approval' : 'Decision pending']);
+  else if (e.ruleId === 'R3') parts.push([25, 'Waiting on you']);
+  else if (e.ruleId === 'R5') parts.push([15, 'Overload']);
+  else if (e.ruleId === 'R6') parts.push([10, 'Not acknowledged']);
+  else if (e.ruleId === 'R4') parts.push([5, 'Not updated']);
+  const pid = it?.projectId ?? d?.projectId;
+  if (pid && red.has(pid)) parts.push([15, 'Red project']);
+  const age = daysBetween(e.since, s.demoToday);
+  if (age > 0) parts.push([Math.round(Math.min(age, 20) / 2), `${age}d old`]);
+  parts.sort((a, b) => b[0] - a[0]);
+  return { score: parts.reduce((n, [w]) => n + w, 0), reasons: parts.slice(0, 2).map(([, r]) => r) };
+}
+
+const redProjects = (s: InboxState) => new Set(s.projects.filter((p) => projectHealth(p, s).effective === 'red').map((p) => p.id));
+
+export interface InboxGroup extends Priority {
+  key: string;
+  /** single: one exception; item: several rules on one item; request: items held by one request; project: date slips of one project. */
+  kind: 'single' | 'item' | 'request' | 'project';
+  lead: Exception;
+  items: Exception[];
+  projectId?: string;
+  requestId?: string;
+}
+
+/** One card per underlying issue, highest priority first. Individual exceptions stay reachable in `items`. */
+export function groupInbox(list: Exception[], s: InboxState): InboxGroup[] {
+  const red = redProjects(s);
+  const prio = new Map(list.map((e) => [e.id, exceptionPriority(e, s, red)]));
+  const score = (e: Exception) => prio.get(e.id)!.score;
+  const byScore = (a: Exception, b: Exception) => score(b) - score(a) || a.since.localeCompare(b.since) || a.id.localeCompare(b.id);
+  // 1. Same item, several rules (e.g. R1 + R2 head copies) -> one unit.
+  const units = new Map<string, Exception[]>();
+  for (const e of list) units.set(e.entityId, [...(units.get(e.entityId) ?? []), e]);
+  const isItem = (entityId: string) => entityId.includes(':') || s.tasks.some((t) => t.id === entityId);
+  const liveReq = (id?: string) => (id ? s.requests.find((r) => r.id === id && isRequestBlocking(r)) : undefined);
+  // 2. Items held up by the same live request -> request group. 3. Remaining date slips of one project -> project group.
+  const byReq = new Map<string, string[]>();
+  const byProj = new Map<string, string[]>();
+  for (const [entityId, ex] of units) {
+    if (!isItem(entityId) || ex.every((e) => e.ruleId === 'R3')) continue;
+    const r = liveReq(itemOf(ex[0], s)?.requestId);
+    if (r) byReq.set(r.id, [...(byReq.get(r.id) ?? []), entityId]);
+  }
+  const used = new Set<string>();
+  const out: InboxGroup[] = [];
+  const push = (kind: InboxGroup['kind'], key: string, items: Exception[], extra: Partial<InboxGroup> = {}) => {
+    const sorted = [...items].sort(byScore);
+    const n = new Set(items.map((e) => e.entityId)).size;
+    const lead = prio.get(sorted[0].id)!;
+    out.push({ key, kind, lead: sorted[0], items: sorted, score: lead.score + Math.min(20, 5 * (n - 1)),
+      reasons: n > 1 ? [...lead.reasons.slice(0, 1), `${n} items`] : lead.reasons, ...extra });
+  };
+  for (const [rid, ids] of byReq) {
+    if (ids.length < 2) continue;
+    ids.forEach((id) => used.add(id));
+    push('request', `req:${rid}`, ids.flatMap((id) => units.get(id)!), { requestId: rid });
+  }
+  for (const [entityId, ex] of units) {
+    if (used.has(entityId) || !ex.some((e) => e.ruleId === 'R1' || e.ruleId === 'R2')) continue;
+    const pid = itemOf(ex[0], s)?.projectId;
+    if (pid) byProj.set(pid, [...(byProj.get(pid) ?? []), entityId]);
+  }
+  for (const [pid, ids] of byProj) {
+    if (ids.length < 2) continue;
+    ids.forEach((id) => used.add(id));
+    push('project', `prj:${pid}`, ids.flatMap((id) => units.get(id)!), { projectId: pid });
+  }
+  for (const [entityId, ex] of units) if (!used.has(entityId)) push(ex.length > 1 ? 'item' : 'single', `ent:${entityId}`, ex);
+  return out.sort((a, b) => b.score - a.score || a.lead.since.localeCompare(b.lead.since) || a.key.localeCompare(b.key));
+}
+
+/** Decided exceptions disappear, except a decision recorded in 'monitor' mode while its rule still fires: that one
+ *  stays visible as "Following up" until the condition clears (the exception stops firing). */
+export function splitInbox(all: Exception[], cleared: Record<string, { mode?: 'resolved' | 'monitor' }>): { open: Exception[]; following: Exception[] } {
+  const open: Exception[] = [];
+  const following: Exception[] = [];
+  for (const e of all) {
+    const c = cleared[e.id];
+    if (!c) open.push(e);
+    else if (c.mode === 'monitor') following.push(e);
+  }
+  return { open, following };
 }

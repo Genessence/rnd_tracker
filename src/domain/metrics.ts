@@ -1,6 +1,8 @@
 // The ONE definition of the headline counts (plan section 6.2). Use these everywhere: tower, team, tests, generator.
-import { addWorkingDays, daysBetween, weekEnd } from '../lib/dates';
-import { SIZE_POINTS, type Decision, type Project, type Task } from './types';
+import { daysBetween, weekEnd } from '../lib/dates';
+import { isRequestBlocking } from './requests';
+import { projectHealth } from './health';
+import { SIZE_POINTS, type Decision, type Request, type Project, type Settings, type Task } from './types';
 
 export const isOpen = (t: Task) => t.status !== 'DONE';
 export const isOverdue = (t: Task, today: string) => isOpen(t) && t.forecastDate < today;
@@ -31,6 +33,7 @@ export function countTasks(tasks: Task[], today: string, teamId?: string): Count
   return c;
 }
 
+/** Projects at red on the stored deck RAG (13 Oct comparison). Live count: health.projectsRedNow. */
 export const projectsAtRed = (projects: Project[], teamId?: string) =>
   projects.filter((p) => p.rag === 'red' && (!teamId || p.teamId === teamId)).length;
 
@@ -60,20 +63,10 @@ export function personLoad(tasks: Task[], personId: string, weekStartIso: string
   return load;
 }
 
-/** Live RAG (client Q11): red if open work lands after the next milestone; amber if it lands within `amberDays`
- *  working days of it, or anything is overdue; else green. An approved team-lead override wins.
- *  ponytail: applied only to projects touched in the app; untouched ones keep the deck's judgement RAG. */
+/** @deprecated Use projectHealth (src/domain/health.ts): it keeps calculated, override and deck values apart.
+ *  Kept as a thin wrapper for older callers; returns the effective health. */
 export function liveRag(p: Project, tasks: Task[], today: string, amberDays = 5): Project['rag'] {
-  if (p.ragOverride) return p.ragOverride.rag;
-  if (p.onHold) return p.rag;
-  const dates = [
-    ...tasks.filter((t) => t.projectId === p.id && isOpen(t)).map((t) => t.forecastDate),
-    ...(p.plan ?? []).filter((a) => a.stage === p.stage && a.status !== 'DONE').map((a) => a.forecastEnd),
-  ];
-  const ms = p.nextMilestoneDate;
-  if (ms && dates.some((d) => d > ms)) return 'red';
-  const tight = !!ms && dates.some((d) => d > addWorkingDays(ms, -amberDays));
-  return tight || dates.some((d) => d < today) ? 'amber' : 'green';
+  return projectHealth(p, { tasks, demoToday: today, settings: { amberWithinDays: amberDays } as Settings }).effective;
 }
 
 // ---- Tower tiles (client Q3) -------------------------------------------------------------------------------
@@ -103,6 +96,7 @@ export function dateChangesByProject(changes: { entity: string; entityId: string
 }
 
 /** Oldest live requests: what blocks the most for the longest. */
-export const topBlockers = <R extends { status: string; raisedAt: string }>(requests: R[], today: string, n = 5) =>
-  requests.filter((r) => r.status === 'OPEN' || r.status === 'ACKNOWLEDGED' || r.status === 'COMMITTED')
+/** Oldest requests that still block work (src/domain/requests.ts isRequestBlocking: accepted-but-undelivered included). */
+export const topBlockers = (requests: Request[], today: string, n = 5) =>
+  requests.filter(isRequestBlocking)
     .map((r) => ({ r, age: daysBetween(r.raisedAt, today) })).sort((a, b) => b.age - a.age).slice(0, n);

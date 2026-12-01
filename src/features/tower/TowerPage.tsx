@@ -1,67 +1,352 @@
-// #/tower: the head's one screen. KPIs, exceptions inbox, blocker heatmap, load and the portfolio board.
+// #/tower: the head's decision screen. What needs my decision, which milestones are threatened, what happened to my
+// previous decisions. Secondary portfolio metrics sit collapsed below. Wording and actions: src/domain/describe.ts.
+import { ReworkPicker } from '../gate/ReworkPicker';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as HoverCard from '@radix-ui/react-hover-card';
-import { AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarPlus, CalendarX, Check, ChevronRight, CornerUpLeft, Download, FileSpreadsheet, Gavel, Presentation, Reply, ShieldCheck, UserPlus } from 'lucide-react';
+import { CalendarPlus, Check, ChevronRight, CornerUpLeft, Download, FileSpreadsheet, MoreHorizontal, Presentation, UserPlus, Bell, CalendarCheck, Reply, ShieldCheck } from 'lucide-react';
 import { AddTaskButton, NewProjectButton } from '../project/LeadActions';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
-import { ActionCard, button, cx, DatePair, KpiTile, Panel, RagDot, WaitingChip, type KpiTileProps } from '../../design';
-import { countTasks, dateChangesByProject, isOpen, momActions, needsHead, projectsAtRed, reviewsDue, topBlockers } from '../../domain/metrics';
-import { headId } from '../../domain/rules';
-import { ASK_LABEL, type Decision, type Exception, type ExceptionAction, type Project, type RuleId } from '../../domain/types';
-import { addWorkingDays, daysBetween, fmtLong, fmtShort } from '../../lib/dates';
+import { Badge, button, cx, IconButton, DECISION_STATUS, EXCEPTION_ACTION_LABEL, field, GATE_OUTCOME, KpiStrip, KpiTile, Panel, RULE_LABEL, RULE_TONE, Segmented, SimulatedTag, StatusDot, table, Tabs, TabsContent, TabsList, TabsTrigger, type KpiTileProps } from '../../design';
+import { countTasks, dateChangesByProject, momActions, needsHead, reviewsDue, topBlockers } from '../../domain/metrics';
+import { check } from '../../domain/access';
+import { milestoneImpact, projectsRedNow } from '../../domain/health';
+import { findWorkItem } from '../../domain/workitems';
+import { openWorkItem } from '../../store/ui';
+import { evaluate, groupInbox, headId, type InboxGroup } from '../../domain/rules';
+import { categoryOf, describeException, describeGroup, INBOX_FILTER_LABEL, INBOX_FILTERS, type DescribeState, type InboxFilter } from '../../domain/describe';
+import { PHASE_LABEL, requestPhase } from '../../domain/requests';
+import { ASK_LABEL, STAGE_LABEL, type Exception, type ExceptionAction, type Project } from '../../domain/types';
+import { addWorkingDays, fmtLong, fmtShort } from '../../lib/dates';
 import { scheduleMeeting } from '../../sim/teams';
-import { AGE_BUCKETS, blockerHeatmap, isRequestLive, shortTeam, topLoad, useExceptions, useKpis } from '../../store/selectors';
-import { useStore } from '../../store/store';
+import { AGE_BUCKETS, blockerHeatmap, shortTeam, topLoad, useHealthMap, useInbox, useKpis } from '../../store/selectors';
+import { useStore, type ClearedException, type DecideOpts } from '../../store/store';
+import { useProjectRows } from '../project/views/rows';
+import { ProjectBoard } from '../project/views/ProjectBoard';
 import { toast } from '../../store/toast';
+import { DecisionDrawer, reportBulk, signed, type Selection } from './DecisionDrawer';
+
+type View = 'needs' | 'following' | 'resolved' | 'red';
+
+function useDescribeState(): DescribeState {
+  const tasks = useStore((s) => s.tasks);
+  const projects = useStore((s) => s.projects);
+  const requests = useStore((s) => s.requests);
+  const decisions = useStore((s) => s.decisions);
+  const people = useStore((s) => s.people);
+  const teams = useStore((s) => s.teams);
+  const demoToday = useStore((s) => s.demoToday);
+  const settings = useStore((s) => s.settings);
+  return useMemo(() => ({ tasks, projects, requests, decisions, people, teams, demoToday, settings }), [tasks, projects, requests, decisions, people, teams, demoToday, settings]);
+}
+
+/** The head's open exceptions and the ones under follow-up (management sees the head's view, read-only). */
+function useHeadInbox() {
+  const { open, following } = useInbox();
+  const head = useStore((s) => headId(s));
+  return useMemo(() => ({ open: open.filter((e) => e.routedToId === head), following: following.filter((e) => e.routedToId === head) }), [open, following, head]);
+}
+
+function useRedProjects(ds: DescribeState) {
+  const health = useHealthMap();
+  return useMemo(() => ds.projects.filter((p) => health.get(p.id)?.effective === 'red')
+    .map((p) => ({ p, impact: milestoneImpact(p, ds) }))
+    .sort((a, b) => (b.impact.varianceDays ?? -1e9) - (a.impact.varianceDays ?? -1e9)), [ds, health]);
+}
 
 export function TowerPage() {
   const today = useStore((s) => s.demoToday);
-  const [filter, setFilter] = useState<Group>('ALL');
-  const pick = (g: Group) => { setFilter(g); document.getElementById('inbox')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const ds = useDescribeState();
+  const { open, following } = useHeadInbox();
+  const groups = useMemo(() => groupInbox(open, ds), [open, ds]);
+  const cat = (g: InboxGroup) => categoryOf(g.lead, ds.decisions);
+  const red = useRedProjects(ds);
+  const [view, setView] = useState<View>('needs');
+  const [filter, setFilter] = useState<InboxFilter>('ALL');
+  const [sel, setSel] = useState<Selection | null>(null);
+  const cleared = useStore((s) => s.clearedExceptions);
+  const gates = groups.filter((g) => cat(g) === 'GATES').length;
+  const go = (v: View, f: InboxFilter = 'ALL') => { setView(v); setFilter(f); setSel(null); };
+  const tiles: { label: string; value: number; on: boolean; pick: () => void; tone?: KpiTileProps['tone'] }[] = [
+    { label: 'Needs action', value: groups.length, on: view === 'needs' && filter === 'ALL', pick: () => go('needs') },
+    { label: 'Following up', value: following.length, on: view === 'following', pick: () => go('following') },
+    { label: 'Red projects', value: red.length, on: view === 'red', pick: () => go('red'), tone: red.length ? 'late' : 'default' },
+    { label: 'Gate reviews', value: gates, on: view === 'needs' && filter === 'GATES', pick: () => go('needs', 'GATES') },
+  ];
   return (
     <>
-      <PageHeader
-        title="Control Tower"
-        subtitle={<span className="font-mono text-ink">{fmtLong(today)}</span>}
-        actions={<><ExportMenu /><AddTaskButton /><NewProjectButton /></>}
-      />
-      <ActionCards onPick={pick} />
-      <div className="mt-6 grid grid-cols-[minmax(0,1fr)_420px] gap-6">
-        <ExceptionsInbox filter={filter} setFilter={setFilter} />
-        <div className="flex flex-col gap-6">
-          <RedProjects />
-          <BlockerHeatmap />
-        </div>
+      <PageHeader title="Control Tower" subtitle={<span className="tabular-nums">{fmtLong(today)}</span>} actions={<><ExportMenu /><AddTaskButton /><NewProjectButton /></>} />
+      <div className="flex flex-col gap-6">
+        <KpiStrip label="Decision summary">
+          {tiles.map((t) => (
+            <div key={t.label} className="h-full bg-surface" aria-current={t.on ? 'true' : undefined}>
+              <KpiTile label={t.label} value={t.value} tone={t.tone} onClick={t.pick} className={cx('w-full', t.on && 'bg-surface-active hover:bg-surface-active')} />
+            </div>
+          ))}
+        </KpiStrip>
+        <section aria-label="Decision inbox" className="card min-w-0">
+          <Tabs value={view} onValueChange={(v) => go(v as View)}>
+            <TabsList label="Inbox view" className="px-4">
+              <TabsTrigger value="needs">Needs action <Count n={groups.length} /></TabsTrigger>
+              <TabsTrigger value="following">Following up <Count n={following.length} /></TabsTrigger>
+              <TabsTrigger value="resolved">Resolved</TabsTrigger>
+              <TabsTrigger value="red">Red projects <Count n={red.length} /></TabsTrigger>
+            </TabsList>
+            <TabsContent value="needs">
+              <div className="overflow-x-auto border-b border-border px-4 py-3">
+                <Segmented label="Filter decisions" value={filter} onChange={setFilter}
+                  options={INBOX_FILTERS.map((f) => ({ value: f, label: <>{INBOX_FILTER_LABEL[f]}<span className="ml-1.5 tabular-nums text-foreground-tertiary">{f === 'ALL' ? groups.length : groups.filter((g) => cat(g) === f).length}</span></> }))} />
+              </div>
+              <NeedsAction groups={filter === 'ALL' ? groups : groups.filter((g) => cat(g) === filter)} ds={ds} selected={sel?.lead.id} onSelect={setSel} />
+            </TabsContent>
+            <TabsContent value="following"><FollowingUp list={following} ds={ds} selected={sel?.lead.id} onSelect={setSel} /></TabsContent>
+            <TabsContent value="resolved"><Resolved ds={ds} /></TabsContent>
+            <TabsContent value="red"><RedProjectsTable rows={red} ds={ds} open={open} /></TabsContent>
+          </Tabs>
+        </section>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 text-section text-foreground-secondary transition-colors hover:text-foreground">
+            <ChevronRight size={16} className="transition-transform group-open:rotate-90" aria-hidden />Portfolio metrics
+          </summary>
+          <div className="mt-3 flex flex-col gap-6">
+            <HeadlineNumbers />
+            <ReviewWatch />
+            <div className="grid gap-6 xl:grid-cols-2">
+              <BlockerHeatmap />
+              <LoadTop10 />
+            </div>
+          </div>
+        </details>
       </div>
-      <ReviewWatch />
-      <details className="group mt-8">
-        <summary className="flex cursor-pointer list-none items-center gap-2 text-[15px] font-semibold text-ink-2 hover:text-ink">
-          <ChevronRight size={16} className="transition group-open:rotate-90" aria-hidden />Full numbers, team load and portfolio board
-        </summary>
-        <div className="mt-4"><KpiStrip /></div>
-        <div className="mt-6 max-w-[640px]"><LoadTop10 /></div>
-        <PortfolioBoard />
-      </details>
+      <DecisionDrawer sel={sel} ds={ds} recorded={sel ? cleared[sel.lead.id] : undefined} onClose={() => setSel(null)} />
     </>
   );
 }
 
+const Count = ({ n }: { n: number }) => <span className="tabular-nums text-foreground-tertiary">{n}</span>;
+const TH = ({ children, className }: { children?: ReactNode; className?: string }) => <th className={cx(table.th, className)}>{children}</th>;
+
+// ---- Needs action: one row per issue (rules.groupInbox), grouped issues expandable ---------------------------
+
+function NeedsAction({ groups, ds, selected, onSelect }: { groups: InboxGroup[]; ds: DescribeState; selected?: string; onSelect: (s: Selection) => void }) {
+  const [openKeys, setOpen] = useState<Set<string>>(new Set());
+  if (!groups.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No pending decisions.</p>;
+  const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  return (
+    <div className={table.wrap}>
+      <table className={cx(table.table, 'min-w-[880px]')}>
+        <thead><tr><TH>Decision</TH><TH>Project</TH><TH>Responsible</TH><TH>Milestone</TH><TH className="text-right">Delay</TH><TH className="text-right">Age</TH><TH>Status</TH></tr></thead>
+        <tbody>
+          {groups.map((g) => {
+            const multi = g.kind === 'project' || g.kind === 'request';
+            const isOpen = openKeys.has(g.key);
+            return (
+              <Fragment key={g.key}>
+                <DecisionRow ex={g.lead} ds={ds} selected={selected === g.lead.id}
+                  title={multi ? describeGroup(g, ds) : undefined}
+                  onSelect={() => onSelect({ lead: g.lead, siblings: g.items.slice(1), title: multi ? describeGroup(g, ds) : undefined })}
+                  toggle={multi ? { open: isOpen, onClick: () => toggle(g.key) } : undefined} />
+                {multi && isOpen && g.items.map((e) => (
+                  <DecisionRow key={e.id} ex={e} ds={ds} nested selected={selected === e.id} onSelect={() => onSelect({ lead: e, siblings: [] })} />
+                ))}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DecisionRow({ ex, ds, title, selected, nested, toggle, onSelect }: {
+  ex: Exception; ds: DescribeState; title?: string; selected?: boolean; nested?: boolean;
+  toggle?: { open: boolean; onClick: () => void }; onSelect: () => void;
+}) {
+  const f = describeException(ex, ds);
+  const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
+  const team = shortTeam(ds.teams.find((t) => t.id === f.teamId)?.name ?? f.teamId);
+  return (
+    <tr className={cx(table.tr, 'cursor-pointer', selected && 'bg-surface-active hover:bg-surface-active')} onClick={onSelect}>
+      <td className={table.td}>
+        <span className={cx('flex min-w-0 items-center gap-2', nested && 'pl-8')}>
+          {toggle && (
+            <IconButton aria-expanded={toggle.open} label={toggle.open ? 'Hide items' : 'Show items'} onClick={(e) => { e.stopPropagation(); toggle.onClick(); }} className="-my-1 -ml-2">
+              <ChevronRight size={14} className={cx('transition-transform', toggle.open && 'rotate-90')} aria-hidden />
+            </IconButton>
+          )}
+          {!toggle && !nested && <span aria-hidden className="w-6 shrink-0" />}
+          {f.critical ? <StatusDot tone="danger" label="Critical: milestone breach or red project" /> : !nested && <span aria-hidden className="w-2 shrink-0" />}
+          <button type="button" onClick={(e) => { e.stopPropagation(); onSelect(); }} className="line-clamp-2 min-w-[200px] text-left font-medium text-foreground underline-offset-2 hover:underline">
+            {title ?? (nested ? f.item?.title ?? f.title : f.title)}
+            {!title && !nested && ex.ruleId === 'R2' && f.item && <span className="block truncate text-meta font-normal text-foreground-secondary">{f.item.title}</span>}
+          </button>
+        </span>
+      </td>
+      <td className={cx(table.td, 'max-w-[180px] truncate')} title={f.project?.name}>{f.project?.name ?? '–'}</td>
+      <td className={cx(table.td, 'max-w-[180px]')}>
+        <span className="block truncate">{person(f.ownerId)}</span>
+        <span className="block truncate text-meta text-foreground-secondary">{team}</span>
+      </td>
+      <td className={cx(table.td, 'max-w-[200px]')} title={f.milestone ?? undefined}>{f.milestone ? <>
+        <span className="block truncate">{f.milestone}</span>
+        {f.milestoneDate && <span className="block text-meta tabular-nums text-foreground-secondary">{fmtShort(f.milestoneDate)}</span>}</> : '–'}</td>
+      <td className={cx(table.td, 'text-right tabular-nums', f.delayDays && f.delayDays > 0 && 'text-danger')}>{signed(f.delayDays)}</td>
+      <td className={cx(table.td, 'text-right tabular-nums text-foreground-secondary')}>{f.ageDays}d</td>
+      <td className={cx(table.td, 'whitespace-nowrap text-foreground-secondary')}>{f.status || '–'}</td>
+    </tr>
+  );
+}
+
+// ---- Following up: decisions recorded while the condition persists ------------------------------------------
+
+function FollowingUp({ list, ds, selected, onSelect }: { list: Exception[]; ds: DescribeState; selected?: string; onSelect: (s: Selection) => void }) {
+  const cleared = useStore((s) => s.clearedExceptions);
+  if (!list.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No decisions under follow-up.</p>;
+  const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
+  const team = (id: string) => shortTeam(ds.teams.find((t) => t.id === id)?.name ?? id);
+  return (
+    <div className={table.wrap}>
+      <table className={cx(table.table, 'min-w-[960px]')}>
+        <thead><tr><TH className="w-[28%]">Issue</TH><TH>Decision recorded</TH><TH>Follow-up owner</TH><TH>Follow-up task</TH><TH>Current blocker</TH><TH>Milestone</TH><TH>Latest status</TH></tr></thead>
+        <tbody>
+          {list.map((e) => {
+            const f = describeException(e, ds);
+            const c = cleared[e.id];
+            const task = c?.followUpTaskId ? findWorkItem(ds, c.followUpTaskId) : undefined;
+            const w = f.item;
+            const blocker = f.request ? `${team(f.request.toId)} · ${PHASE_LABEL[requestPhase(f.request)]}` : w?.waitingOn && 'id' in w.waitingOn ? team(w.waitingOn.id) : '–';
+            return (
+              <tr key={e.id} className={cx(table.tr, 'cursor-pointer', selected === e.id && 'bg-surface-active hover:bg-surface-active')} onClick={() => onSelect({ lead: e, siblings: [] })}>
+                <td className={table.td}>
+                  <button type="button" onClick={(ev) => { ev.stopPropagation(); onSelect({ lead: e, siblings: [] }); }} className="max-w-full text-left font-medium text-foreground underline-offset-2 hover:underline">
+                    <span className="line-clamp-2">{f.title}</span>
+                    {(e.ruleId === 'R2' || e.ruleId === 'R1') && f.item && <span className="block truncate text-meta font-normal text-foreground-secondary">{f.item.title}</span>}
+                  </button>
+                </td>
+                <td className={cx(table.td, 'whitespace-nowrap')}>{c ? <>{EXCEPTION_ACTION_LABEL[c.action]} <span className="tabular-nums text-foreground-secondary">· {fmtShort(c.at)}</span></> : '–'}</td>
+                <td className={cx(table.td, 'whitespace-nowrap')}>{person(c?.ownerId ?? f.ownerId)}</td>
+                <td className={cx(table.td, 'max-w-[220px] truncate')}>{task
+                  ? <button type="button" onClick={(ev) => { ev.stopPropagation(); openWorkItem(task.storeId); }} className="max-w-full truncate text-left underline-offset-2 hover:underline">{task.title}</button>
+                  : '–'}</td>
+                <td className={cx(table.td, 'whitespace-nowrap')}>{blocker}</td>
+                <td className={cx(table.td, 'max-w-[200px] truncate')}>{f.milestone ?? '–'}</td>
+                <td className={cx(table.td, 'whitespace-nowrap text-foreground-secondary')}>
+                  {task ? `Task ${task.status === 'DONE' ? 'done' : 'open'}` : f.status || 'Open'}{f.delayDays ? <span className={cx('tabular-nums', f.delayDays > 0 && 'text-danger')}> · {signed(f.delayDays)}</span> : ''}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- Resolved: decisions closed by the head, plus answered asks --------------------------------------------
+
+function Resolved({ ds }: { ds: DescribeState }) {
+  const cleared = useStore((s) => s.clearedExceptions);
+  const actionLog = useStore((s) => s.actionLog);
+  const head = headId(ds);
+  const rows = useMemo(() => {
+    const out: { key: string; title: string; outcome: ReactNode; byId?: string; at?: string; projectId?: string; itemId?: string }[] = [];
+    const seen = new Set<string>();
+    const askTitle = (id: string) => {
+      const d = ds.decisions.find((x) => x.id === id)!;
+      return describeException({ id: `R3:${d.id}`, ruleId: 'R3', entityId: d.id, teamId: d.teamId, title: d.title, detail: '', since: d.raisedOn, routedToId: head }, ds).title;
+    };
+    const where = (entityId?: string) => {
+      const d = ds.decisions.find((x) => x.id === entityId);
+      const w = entityId ? findWorkItem(ds, d?.taskId ?? entityId) : undefined;
+      return { projectId: w?.projectId ?? d?.projectId ?? undefined, itemId: w?.storeId };
+    };
+    // A follow-up (monitor) decision moves to Resolved once its rule stops firing: the decision is history either way.
+    const firing = new Set(evaluate(ds, ds.demoToday).map((e) => e.id));
+    for (const [id, c] of Object.entries(cleared)) {
+      if (c.byId !== head || (c.mode === 'monitor' && firing.has(id))) continue;
+      const d = ds.decisions.find((x) => x.id === c.entityId);
+      if (d) seen.add(d.id);
+      out.push({ key: id, title: d ? askTitle(d.id) : (c.title ?? id).split(' · ')[0],
+        outcome: d?.outcomeKind ? GATE_OUTCOME[d.outcomeKind].label : EXCEPTION_ACTION_LABEL[c.action], byId: c.byId, at: c.at, ...where(c.entityId) });
+    }
+    for (const d of ds.decisions) {
+      if (d.status === 'PENDING' || seen.has(d.id) || (d.approverId && d.approverId !== head)) continue;
+      const log = [...actionLog].reverse().find((l) => l.entityId === d.id && l.action.startsWith('DECISION_'));
+      out.push({ key: d.id, title: askTitle(d.id), outcome: d.outcomeKind ? GATE_OUTCOME[d.outcomeKind].label : DECISION_STATUS[d.status].label, byId: log?.byId, at: log?.at, ...where(d.id) });
+    }
+    return out.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  }, [cleared, actionLog, ds, head]);
+  if (!rows.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No resolved decisions.</p>;
+  const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
+  return (
+    <div className={table.wrap}>
+      <table className={cx(table.table, 'min-w-[800px]')}>
+        <thead><tr><TH className="w-[36%]">Decision</TH><TH>Outcome</TH><TH>By</TH><TH>Date</TH><TH>Project</TH><TH>Work item</TH></tr></thead>
+        <tbody>
+          {rows.map((r) => {
+            const p = ds.projects.find((x) => x.id === r.projectId);
+            return (
+              <tr key={r.key} className={table.tr}>
+                <td className={cx(table.td, 'max-w-[360px] truncate font-medium')}>{r.title}</td>
+                <td className={cx(table.td, 'whitespace-nowrap')}>{r.outcome}</td>
+                <td className={cx(table.td, 'whitespace-nowrap')}>{person(r.byId)}</td>
+                <td className={cx(table.td, 'whitespace-nowrap tabular-nums text-foreground-secondary')}>{r.at ? fmtShort(r.at) : '–'}</td>
+                <td className={cx(table.td, 'max-w-[200px] truncate')}>{p ? <Link to={`/projects/${p.id}`} className="underline-offset-2 hover:underline">{p.name}</Link> : '–'}</td>
+                <td className={table.td}>{r.itemId ? <button type="button" onClick={() => openWorkItem(r.itemId!)} className="font-medium underline-offset-2 hover:underline">Open item</button> : '–'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- Red projects: which milestones are threatened ---------------------------------------------------------
+
+function RedProjectsTable({ rows, ds, open }: { rows: { p: Project; impact: ReturnType<typeof milestoneImpact> }[]; ds: DescribeState; open: Exception[] }) {
+  if (!rows.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No project is at red.</p>;
+  const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
+  const team = (id: string) => shortTeam(ds.teams.find((t) => t.id === id)?.name ?? id);
+  const decisions = (pid: string) => open.filter((e) => describeException(e, ds).project?.id === pid).length;
+  return (
+    <div className={table.wrap}>
+      <table className={cx(table.table, 'min-w-[900px]')}>
+        <thead><tr><TH className="w-[26%]">Project</TH><TH>Team</TH><TH>Owner</TH><TH>Stage</TH><TH>Milestone</TH><TH>Committed → forecast</TH><TH className="text-right">Variance</TH><TH className="text-right">Decisions</TH></tr></thead>
+        <tbody>
+          {rows.map(({ p, impact }) => (
+            <tr key={p.id} className={table.tr}>
+              <td className={cx(table.td, 'max-w-[260px] truncate')}><Link to={`/projects/${p.id}`} className="font-medium text-foreground underline-offset-2 hover:underline">{p.name}</Link></td>
+              <td className={cx(table.td, 'whitespace-nowrap')}>{team(p.teamId)}</td>
+              <td className={cx(table.td, 'whitespace-nowrap')}>{person(p.ownerId)}</td>
+              <td className={cx(table.td, 'whitespace-nowrap')}>{p.onHold ? 'On hold' : STAGE_LABEL[p.stage]}</td>
+              <td className={cx(table.td, 'max-w-[180px] truncate')} title={p.nextMilestone ?? undefined}>{p.nextMilestone ?? '–'}</td>
+              <td className={cx(table.td, 'whitespace-nowrap tabular-nums')}>{impact.committed ? fmtShort(impact.committed) : '–'} → {impact.forecast ? fmtShort(impact.forecast) : '–'}</td>
+              <td className={cx(table.td, 'text-right tabular-nums', (impact.varianceDays ?? 0) > 0 && 'text-danger')}>{signed(impact.varianceDays)}</td>
+              <td className={cx(table.td, 'text-right tabular-nums')}>{decisions(p.id)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ExportMenu() {
-  const item = 'flex cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-accent-soft';
+  const item = 'flex h-8 cursor-pointer items-center gap-2 rounded-input px-2 text-table text-foreground outline-none data-[highlighted]:bg-surface-hover';
   const run = async (kind: 'xlsx' | 'pptx') => {
     const { exportExcel, exportPowerPoint } = await import('../export/weeklyExport');
     const s = useStore.getState();
     if (kind === 'xlsx') exportExcel(s); else await exportPowerPoint(s);
-    toast(kind === 'xlsx' ? 'Excel file downloaded' : 'PowerPoint downloaded');
+    toast(kind === 'xlsx' ? 'CSV file downloaded' : 'PowerPoint downloaded');
   };
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger className={button()}><Download size={14} aria-hidden /> Export</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={6} className="z-50 w-56 rounded-card border border-line bg-surface p-1 shadow-popover">
-          <DropdownMenu.Item className={item} onSelect={() => run('xlsx')}><FileSpreadsheet size={14} aria-hidden /> Weekly review · Excel</DropdownMenu.Item>
+        <DropdownMenu.Content align="end" sideOffset={6} className="z-50 w-56 rounded-card border border-border bg-surface p-1 shadow-popover">
+          <DropdownMenu.Item className={item} onSelect={() => run('xlsx')}><FileSpreadsheet size={14} aria-hidden /> Weekly review · CSV</DropdownMenu.Item>
           <DropdownMenu.Item className={item} onSelect={() => run('pptx')}><Presentation size={14} aria-hidden /> Weekly review · PowerPoint</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -79,145 +364,46 @@ function ReviewWatch() {
   const mom = useMemo(() => momActions(s.moms, s.tasks, s.demoToday), [s.moms, s.tasks, s.demoToday]);
   const changes = useMemo(() => dateChangesByProject(s.dateChanges, s.tasks, s.requests).slice(0, 5), [s.dateChanges, s.tasks, s.requests]);
   const blockers = useMemo(() => topBlockers(s.requests, s.demoToday), [s.requests, s.demoToday]);
-  const row = 'flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-table last:border-0 hover:bg-canvas';
-  const empty = <p className="px-4 py-3 text-table text-ink-2">None</p>;
-  const count = (n: number) => <span className="num text-[13px] text-ink-2">{n}</span>;
+  const row = 'flex items-center justify-between gap-3 border-b border-border px-4 py-3 text-table text-foreground transition-colors last:border-0 hover:bg-surface-hover';
+  const empty = (text: string) => <p className="px-4 py-3 text-table text-foreground-secondary">{text}</p>;
   return (
-    <div className="mt-6 grid grid-cols-4 gap-4">
-      <Panel title="Reviews in 15–30 days" actions={count(reviews.length)}>
+    <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+      <Panel title="Reviews in 15–30 days" count={reviews.length} className="min-w-0">
         {reviews.slice(0, 5).map((p) => (
           <Link key={p.id} to={`/projects/${p.id}`} className={row}>
-            <span className="min-w-0 truncate">{p.name}<span className="block truncate text-[11px] text-ink-2">{p.nextMilestone}</span></span>
-            <span className="num shrink-0">{fmtShort(p.nextMilestoneDate!)}</span>
+            <span className="min-w-0 truncate">{p.name}<span className="block truncate text-meta text-foreground-secondary">{p.nextMilestone}</span></span>
+            <span className="shrink-0 tabular-nums">{fmtShort(p.nextMilestoneDate!)}</span>
           </Link>
         ))}
-        {!reviews.length && empty}
+        {!reviews.length && empty('No reviews in the next 15–30 days.')}
       </Panel>
-      <Panel title="MOM actions" actions={<span className="num text-[13px]"><span className="text-late">{mom.overdue.length}</span> / {mom.open.length}</span>}>
+      <Panel title="MOM actions" className="min-w-0"
+        actions={<span className="text-table tabular-nums text-foreground-secondary" title="Overdue / open"><span className={cx(mom.overdue.length > 0 && 'text-danger')}>{mom.overdue.length} overdue</span> / {mom.open.length}</span>}>
         {mom.overdue.slice(0, 5).map((t) => (
           <Link key={t.id} to={t.projectId ? `/projects/${t.projectId}` : `/team/${t.teamId}`} className={row}>
-            <span className="min-w-0 truncate">{t.title}</span><span className="num shrink-0 text-late">{fmtShort(t.forecastDate)}</span>
+            <span className="min-w-0 truncate">{t.title}</span><span className="shrink-0 tabular-nums text-danger">{fmtShort(t.forecastDate)}</span>
           </Link>
         ))}
-        {!mom.overdue.length && (mom.open.length ? <p className="px-4 py-3 text-table text-ok">{mom.open.length} open, none overdue</p> : empty)}
+        {!mom.overdue.length && (mom.open.length ? <p className="px-4 py-3 text-table text-foreground-secondary">{mom.open.length} open, none overdue.</p> : empty('No open MOM actions.'))}
       </Panel>
-      <Panel title="Date changes by project">
+      <Panel title="Date changes by project" className="min-w-0">
         {changes.map((c) => (
           <Link key={c.projectId} to={`/projects/${c.projectId}`} className={row}>
-            <span className="min-w-0 truncate">{name(c.projectId)}</span><span className="num shrink-0">{c.n}</span>
+            <span className="min-w-0 truncate">{name(c.projectId)}</span><span className="shrink-0 tabular-nums">{c.n}</span>
           </Link>
         ))}
-        {!changes.length && empty}
+        {!changes.length && empty('No date changes.')}
       </Panel>
-      <Panel title="Top blockers">
+      <Panel title="Top blockers" className="min-w-0">
         {blockers.map(({ r, age }) => (
           <Link key={r.id} to={`/requests?id=${r.id}`} className={row}>
-            <span className="min-w-0 truncate">{r.title}<span className="block truncate text-[11px] text-wait">⟶ {team(r.toId)}</span></span>
-            <span className={cx('num shrink-0', age > 14 && 'text-late')}>{age}d</span>
+            <span className="min-w-0 truncate">{r.title}<span className="block truncate text-meta text-info">⟶ {team(r.toId)}</span></span>
+            <span className={cx('shrink-0 tabular-nums', age > 14 && 'text-danger')}>{age}d</span>
           </Link>
         ))}
-        {!blockers.length && empty}
+        {!blockers.length && empty('No open blockers.')}
       </Panel>
     </div>
-  );
-}
-
-// ---- Action cards: the four things to look at first -------------------------------------------------------
-
-type Group = 'ALL' | 'DECIDE' | 'APPROVAL' | 'DATES' | 'PEOPLE' | 'STUCK';
-const GROUPS: Record<Exclude<Group, 'ALL'>, { label: string }> = {
-  DECIDE: { label: 'Decisions & input' },
-  APPROVAL: { label: 'Approvals & gates' },
-  DATES: { label: 'Date extensions' },
-  PEOPLE: { label: 'Involve people' },
-  STUCK: { label: 'Stuck / overloaded' },
-};
-/** Which bucket an inbox item sits in: by the ask's kind for decisions, by rule otherwise. */
-function groupOf(e: Exception, decisions: Decision[]): Exclude<Group, 'ALL'> {
-  if (e.ruleId === 'R1' || e.ruleId === 'R2') return 'DATES';
-  if (e.ruleId !== 'R3') return 'STUCK';
-  const k = decisions.find((d) => d.id === e.entityId)?.kind;
-  return k === 'APPROVAL' || k === 'GATE' ? 'APPROVAL' : k === 'DATE_EXTENSION' ? 'DATES' : k === 'INVOLVE' || k === 'SUPPORT' ? 'PEOPLE' : 'DECIDE';
-}
-function useInGroup() {
-  const decisions = useStore((s) => s.decisions);
-  return (e: Exception, g: Group) => g === 'ALL' || groupOf(e, decisions) === g;
-}
-
-function useHeadInbox() {
-  const all = useExceptions();
-  const people = useStore((s) => s.people);
-  const head = headId({ people });
-  return useMemo(
-    () => all.filter((e) => e.routedToId === head).sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.since.localeCompare(b.since)),
-    [all, head],
-  );
-}
-
-function ActionCards({ onPick }: { onPick: (g: Group) => void }) {
-  const inbox = useHeadInbox();
-  const kpis = useKpis();
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const today = useStore((s) => s.demoToday);
-  const top = useMemo(() => blockerHeatmap(requests, today)[0], [requests, today]);
-  const inGroup = useInGroup();
-  const n = (g: Group) => inbox.filter((e) => inGroup(e, g)).length;
-  const cards = [
-    { g: 'DECIDE' as Group, n: n('DECIDE'), title: 'Decisions & input', icon: Gavel, tone: 'accent' },
-    { g: 'APPROVAL' as Group, n: n('APPROVAL'), title: 'Approvals & gates', icon: ShieldCheck, tone: 'accent' },
-    { g: 'DATES' as Group, n: n('DATES'), title: 'Date extensions', icon: CalendarX, tone: 'late' },
-    { g: 'PEOPLE' as Group, n: n('PEOPLE'), title: 'Involve people', icon: UserPlus, tone: 'risk' },
-  ] as const;
-  return (
-    <section aria-label="Needs your attention" className="kpi-row grid grid-cols-5 gap-3">
-      {cards.map((c) => <ActionCard key={c.g} n={c.n} title={c.title} icon={c.icon} tone={c.tone} onClick={() => onPick(c.g)} />)}
-      <ActionCard n={kpis.waiting} title="Waiting on other teams" icon={Ban} tone="wait" href={top ? `#/requests?to=${top.toId}` : '#/requests'}
-        sub={top ? <>Biggest blocker: <b className="text-ink">{shortTeam(teams.find((t) => t.id === top.toId)?.name ?? top.toId)}</b> ({top.total})</> : 'Nobody is blocked'} />
-    </section>
-  );
-}
-
-// ---- Red projects: what is going wrong, where ---------------------------------------------------------------
-
-function RedProjects() {
-  const projects = useStore((s) => s.projects);
-  const tasks = useStore((s) => s.tasks);
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const name = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
-  const red = useMemo(() => projects.filter((p) => p.rag === 'red').map((p) => {
-    const forecast = tasks.filter((t) => t.projectId === p.id && isOpen(t)).reduce((m, t) => (t.forecastDate > m ? t.forecastDate : m), p.nextMilestoneDate ?? '');
-    const waitingOn = requests.find((r) => r.projectId === p.id && isRequestLive(r))?.toId;
-    return { p, forecast, waitingOn };
-  }).sort((a, b) => b.forecast.localeCompare(a.forecast)), [projects, tasks, requests]);
-  return (
-    <section className="card border-l-4 border-l-late" aria-label="Projects at red">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold"><AlertTriangle size={16} className="text-late" aria-hidden />Projects at red</h2>
-        <span className="num text-kpi font-medium text-late">{red.length}</span>
-      </div>
-      <ul className="max-h-[320px] overflow-y-auto">
-        {red.length === 0 && <li className="px-4 py-6 text-center text-ink-2">No project is at red.</li>}
-        {red.map(({ p, forecast, waitingOn }) => (
-          <li key={p.id} className="border-b border-line last:border-0">
-            <Link to={`/projects/${p.id}`} className="block px-4 py-2.5 hover:bg-canvas">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[13px] font-medium">{p.name}</span>
-                <span className="shrink-0 text-[11px] text-ink-2">{name(p.teamId)} · {p.stage === 'PROTO' ? 'Proto' : p.stage}</span>
-              </div>
-              {p.nextMilestoneDate && (
-                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-2">
-                  <span className="truncate">{p.nextMilestone}</span>
-                  <DatePair committed={p.nextMilestoneDate} forecast={forecast} className="ml-auto shrink-0 text-[11px]" />
-                </div>
-              )}
-              {waitingOn && <WaitingChip to={name(waitingOn)} className="mt-1" />}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -225,16 +411,17 @@ function RedProjects() {
 
 type KpiKey = 'open' | 'overdue' | 'dueThisWeek' | 'waiting' | 'needsHead' | 'projectsAtRed';
 const KPIS: { key: KpiKey; deck: keyof DeckRow; label: string; tone: KpiTileProps['tone'] }[] = [
-  { key: 'open', deck: 'openItems', label: 'Open items', tone: 'default' },
-  { key: 'overdue', deck: 'overdue', label: 'Overdue', tone: 'late' },
-  { key: 'dueThisWeek', deck: 'dueThisWeek', label: 'Due this week', tone: 'default' },
-  { key: 'waiting', deck: 'waitingOnOthers', label: 'Waiting on others', tone: 'wait' },
+  // Task-based like the 13 Oct deck they are compared with (src/domain/workitems.ts counting rule).
+  { key: 'open', deck: 'openItems', label: 'Open tasks', tone: 'default' },
+  { key: 'overdue', deck: 'overdue', label: 'Overdue tasks', tone: 'late' },
+  { key: 'dueThisWeek', deck: 'dueThisWeek', label: 'Tasks due this week', tone: 'default' },
+  { key: 'waiting', deck: 'waitingOnOthers', label: 'Tasks waiting on others', tone: 'wait' },
   { key: 'needsHead', deck: 'needsHead', label: 'Needs head', tone: 'accent' },
-  { key: 'projectsAtRed', deck: 'projectsAtRed', label: 'Projects at red', tone: 'late' },
+  { key: 'projectsAtRed', deck: 'projectsAtRed', label: 'Projects at red (live)', tone: 'late' },
 ];
 type DeckRow = { openItems: number; overdue: number; dueThisWeek: number; waitingOnOthers: number; needsHead: number; projectsAtRed: number };
 
-function KpiStrip() {
+function HeadlineNumbers() {
   const total = useKpis();
   const tasks = useStore((s) => s.tasks);
   const decisions = useStore((s) => s.decisions);
@@ -242,41 +429,42 @@ function KpiStrip() {
   const teams = useStore((s) => s.teams);
   const deckKpis = useStore((s) => s.deckKpis) as Record<string, DeckRow>;
   const today = useStore((s) => s.demoToday);
+  const settings = useStore((s) => s.settings);
   const perTeam = useMemo(
     () => Object.keys(deckKpis).map((teamId) => ({
       teamId,
       name: shortTeam(teams.find((t) => t.id === teamId)?.name ?? teamId),
-      k: { ...countTasks(tasks, today, teamId), needsHead: needsHead(tasks, decisions, teamId), projectsAtRed: projectsAtRed(projects, teamId) },
+      k: { ...countTasks(tasks, today, teamId), needsHead: needsHead(tasks, decisions, teamId), projectsAtRed: projectsRedNow({ projects, tasks, demoToday: today, settings }, teamId) },
     })),
-    [deckKpis, teams, tasks, decisions, projects, today],
+    [deckKpis, teams, tasks, decisions, projects, today, settings],
   );
   const deckTotal = (k: keyof DeckRow) => Object.values(deckKpis).reduce((n, r) => n + r[k], 0);
 
   return (
-    <section aria-label="Headline numbers" className="kpi-row grid grid-cols-6 gap-3">
+    <KpiStrip label="Headline numbers">
       {KPIS.map(({ key, deck, label, tone }) => (
         <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
           <HoverCard.Trigger asChild>
-            <div tabIndex={0} className="h-full rounded-card">
+            <div tabIndex={0} className="h-full bg-surface">
               <KpiTile
                 label={label}
                 value={total[key]}
                 tone={tone}
                 delta={total[key] - deckTotal(deck)}
-                hint={<span>13 Oct deck: <span className="num">{deckTotal(deck)}</span></span>}
+                hint={<span>13 Oct deck: <span className="tabular-nums">{deckTotal(deck)}</span></span>}
                 className="w-full"
               />
             </div>
           </HoverCard.Trigger>
           <HoverCard.Portal>
-            <HoverCard.Content sideOffset={6} className="z-40 w-64 rounded-card border border-line bg-surface p-3 shadow-popover">
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-ink-2">{label} by team</div>
+            <HoverCard.Content sideOffset={6} className="z-40 w-64 rounded-card border border-border bg-surface p-3 shadow-popover">
+              <div className="mb-2 text-meta font-medium text-foreground-secondary">{label} by team</div>
               <table className="w-full text-table">
                 <tbody>
                   {perTeam.map((t) => (
-                    <tr key={t.teamId} className="border-t border-line first:border-0">
-                      <td className="py-1"><Link to={`/team/${t.teamId}`} className="hover:text-accent">{t.name}</Link></td>
-                      <td className="num py-1 text-right">{t.k[key]}</td>
+                    <tr key={t.teamId} className="border-t border-border first:border-0">
+                      <td className="py-1"><Link to={`/team/${t.teamId}`} className="text-foreground hover:underline">{t.name}</Link></td>
+                      <td className="py-1 text-right tabular-nums">{t.k[key]}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -285,95 +473,57 @@ function KpiStrip() {
           </HoverCard.Portal>
         </HoverCard.Root>
       ))}
-    </section>
+    </KpiStrip>
   );
 }
 
-// ---- Exceptions inbox --------------------------------------------------------------------------------------
+// ---- ExceptionRow (My Day uses it; the Tower lists decisions as rows + DecisionDrawer) ----------------------
 
-const RULE_LABEL: Record<RuleId, string> = {
-  R1: 'Slip', R2: 'Past milestone', R3: 'Needs decision', R4: 'Stale', R5: 'Overload', R6: 'Not acknowledged', R7: 'Overdue',
+/** Fixed-width badge column so titles line up; the note form below indents by the same amount on desktop. */
+const BADGE_COL = 'md:w-[112px] md:shrink-0';
+const UNDER_BADGE = 'md:ml-[124px]';
+
+/** Note placeholder and submit label per decision. */
+const MODE_COPY: Partial<Record<ExceptionAction, { placeholder: string; submit: string }>> = {
+  RECOVERY_PLAN: { placeholder: 'What should the plan cover? (optional)', submit: 'Ask for recovery plan' },
+  REQUEST_INFO: { placeholder: 'Your question (required)', submit: 'Send question' },
+  PRIORITISE: { placeholder: 'Why it comes first (optional)', submit: 'Prioritise' },
+  HOLD: { placeholder: 'Why put the project on hold? (required)', submit: 'Put on hold' },
+  REJECT: { placeholder: 'Why not? (required)', submit: 'Reject' },
 };
-const RULE_TONE: Record<RuleId, string> = {
-  R1: 'bg-late-soft text-late', R2: 'bg-late-soft text-late', R3: 'bg-accent-soft text-accent',
-  R4: 'bg-hold-soft text-ink-2', R5: 'bg-risk-soft text-risk', R6: 'bg-wait-soft text-wait', R7: 'bg-late-soft text-late',
-};
+const NOTE_REQUIRED: ExceptionAction[] = ['PUSH_BACK', 'RECYCLE', 'STOP', 'REJECT', 'REQUEST_INFO', 'HOLD'];
 
-function ExceptionsInbox({ filter, setFilter }: { filter: Group; setFilter: (g: Group) => void }) {
-  const inbox = useHeadInbox();
-  const people = useStore((s) => s.people);
-  const teams = useStore((s) => s.teams);
-  const decisions = useStore((s) => s.decisions);
-  const log = useStore((s) => s.actionLog);
-  const inGroup = useInGroup();
-  const groups = (Object.keys(GROUPS) as Group[]).filter((g) => inbox.some((e) => inGroup(e, g)));
-  const shown = inbox.filter((e) => inGroup(e, filter));
-  const cleared = log.filter((l) => l.action.startsWith('EXCEPTION_')).slice(-4).reverse();
-  const teamName = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
-  const person = (id: string) => people.find((p) => p.id === id)?.name ?? id;
-  const tasks = useStore((s) => s.tasks);
-  const titleOf = (id: string) => decisions.find((d) => d.id === id)?.title ?? tasks.find((t) => t.id === id)?.title ?? id;
-
-  return (
-    <section id="inbox" className="card flex scroll-mt-4 flex-col" aria-label="Exceptions inbox">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <div>
-          <h2 className="text-[15px] font-semibold">Your input needed</h2>
-        </div>
-        <span className="num text-kpi font-medium text-accent">{inbox.length}</span>
-      </div>
-      <div className="flex gap-1.5 border-b border-line px-4 py-2">
-        {(['ALL', ...groups] as Group[]).map((r) => (
-          <button
-            key={r}
-            type="button"
-            onClick={() => setFilter(r)}
-            className={cx('rounded-full border px-2.5 py-0.5 text-[12px]', filter === r ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink-2 hover:text-ink')}
-          >
-            {r === 'ALL' ? 'All' : GROUPS[r].label}
-            <span className="num ml-1.5">{inbox.filter((e) => inGroup(e, r)).length}</span>
-          </button>
-        ))}
-      </div>
-      <ul className="relative max-h-[560px] flex-1 overflow-y-auto">
-        {shown.length === 0 && <li className="px-4 py-12 text-center text-ink-2">Inbox clear</li>}
-        {rollup(shown, tasks).map((x) => ('items' in x
-          ? <ProjectRollup key={x.projectId} projectId={x.projectId} items={x.items} row={(e) => <ExceptionRow key={e.id} ex={e} team={teamName(e.teamId)} person={person} />} />
-          : <ExceptionRow key={x.id} ex={x} team={teamName(x.teamId)} raisedBy={decisions.find((d) => d.id === x.entityId)?.raisedById} person={person} />))}
-      </ul>
-      {cleared.length > 0 && (
-        <div className="border-t border-line bg-canvas px-4 py-2.5">
-          <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-2">Recently cleared · logged</div>
-          <ul className="flex flex-col gap-0.5">
-            {cleared.map((l) => (
-              <li key={l.id} className="flex items-center gap-2 text-table">
-                <Check size={12} className="text-ok" aria-hidden />
-                <span className="font-mono text-ink-2">{fmtShort(l.at)}</span>
-                <span className="font-medium">{l.action.replace('EXCEPTION_', '').replace('_', ' ').toLowerCase()}</span>
-                <span className="truncate text-ink-2">{titleOf(l.entityId.split(':')[1])}{l.note ? ` · “${l.note}”` : ''}</span>
-                <span className="ml-auto shrink-0 text-ink-2">{person(l.byId)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </section>
-  );
-}
-
-export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exception; team: string; raisedBy?: string; person: (id: string) => string; compact?: boolean }) {
+export function ExceptionRow({ ex, team, raisedBy, person, compact, siblings = [], why, recorded }: {
+  ex: Exception; team: string; raisedBy?: string; person: (id: string) => string; compact?: boolean;
+  /** Other exceptions on the same item (one card per issue); a decision on this card applies to them too. */
+  siblings?: Exception[];
+  /** Short priority reasons from the domain (rules.exceptionPriority). */
+  why?: string;
+  /** Decision already recorded while the condition persists ("Following up"); repeating it is disabled. */
+  recorded?: ClearedException;
+}) {
   const decide = useStore((s) => s.decideException);
+  const decideAll = useStore((s) => s.decideExceptions);
   const [mode, setMode] = useState<ExceptionAction | null>(null);
   const [note, setNote] = useState('');
+  const [rework, setRework] = useState<string[]>([]);
   const dateRule = ex.ruleId === 'R1' || ex.ruleId === 'R2';
+  const denied = useStore((s) => { const v = check(s, s.currentPersonId, 'resolveException', { exception: ex }); return v.ok ? '' : v.reason; });
+  const stopDenied = useStore((s) => { const v = check(s, s.currentPersonId, 'stopProject'); return v.ok ? '' : v.reason; });
+  const run = (m: ExceptionAction, n: string, opts?: DecideOpts) => {
+    if (!decide(ex, m, n, opts)) return false;
+    if (siblings.length) { const r = decideAll(siblings, m, n, opts); if (r.failed.length) reportBulk(r, 'Also applied'); }
+    return true;
+  };
   const submit = () => {
-    if (!mode || (needsNote && !note.trim()) || (mode === 'REASSIGN' && !who)) return;
-    if (!decide(ex, mode, note.trim(), mode === 'REASSIGN' ? { ownerId: who } : cond ? { conditional: true } : undefined)) return;
-    toast(`${mode === 'PUSH_BACK' ? rejectLabel : mode === 'RECYCLE' ? 'Recycle' : mode === 'STOP' ? 'Stopped' : cond ? 'Conditional go' : primary.label}: ${d?.title ?? ex.title}`);
+    if (!mode || (needsNote && !note.trim()) || ((mode === 'REASSIGN' || mode === 'PRIORITISE') && !who)) return;
+    if (!run(mode, note.trim(), mode === 'REASSIGN' || mode === 'PRIORITISE' ? { ownerId: who } : cond ? { conditional: true } : mode === 'RECYCLE' ? { rework } : undefined)) return;
+    toast(`${mode === 'PUSH_BACK' ? rejectLabel : cond ? 'Conditional go' : mode === primary.action ? primary.label : EXCEPTION_ACTION_LABEL[mode]}: ${d?.title ?? ex.title}`);
     if (mode === 'REASSIGN' && meet) {
       scheduleMeeting({ title: `${d?.title ?? ex.title}: discussion`, attendeeIds: [...new Set([who, d?.raisedById].filter((x): x is string => !!x))],
         projectId: linkedProject, date: meetDate, time: meetTime, durationMin: 30, weekly: false });
     }
+    setMode(null); setNote('');
   };
   const href = useStore((s) => {
     const id = ex.entityId;
@@ -403,7 +553,9 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
   const [meet, setMeet] = useState(false);
   const [meetDate, setMeetDate] = useState(() => addWorkingDays(today, 1));
   const [meetTime, setMeetTime] = useState('11:00');
-  const linkedProject = useStore((s) => s.tasks.find((t) => t.id === (d?.taskId ?? ex.entityId))?.projectId ?? undefined);
+  // Exceptions about a task or plan activity open the shared work-item drawer.
+  const itemId = useStore((s) => { const id = d?.taskId ?? ex.entityId; return findWorkItem(s, id) ? id : null; });
+  const linkedProject = useStore((s) => s.tasks.find((t) => t.id === (d?.taskId ?? ex.entityId))?.projectId ?? (ex.entityId.includes(':') ? ex.entityId.split(':')[0] : undefined) ?? undefined);
   const k = d?.kind;
   const involve = k === 'INVOLVE' || k === 'SUPPORT';
   const [cond, setCond] = useState(false);
@@ -419,110 +571,131 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
     : k === 'DATE_EXTENSION' ? { action: 'DECIDE', label: d?.proposedDate ? `Approve ${fmtShort(d.proposedDate)}` : 'Approve', icon: <CalendarCheck size={13} aria-hidden /> }
     : k === 'INPUT' ? { action: 'DECIDE', label: 'Reply', icon: <Reply size={13} aria-hidden /> }
     : ex.ruleId === 'R7' ? { action: 'DECIDE', label: 'Nudge owner', icon: <Bell size={13} aria-hidden /> }
-    : { action: 'DECIDE', label: 'Decide', icon: <Check size={13} aria-hidden /> };
+    : { action: 'DECIDE', label: d ? 'Decide' : 'Acknowledge', icon: <Check size={13} aria-hidden /> };
   const rejectLabel = dispute ? 'Keep booking' : gate ? 'Hold' : k === 'APPROVAL' || k === 'DATE_EXTENSION' ? 'Reject' : 'Push back';
   const badge = dispute ? 'Dispute' : d ? ASK_LABEL[d.kind] : RULE_LABEL[ex.ruleId];
-  const needsNote = mode === 'PUSH_BACK' || mode === 'RECYCLE' || mode === 'STOP' || (mode === 'DECIDE' && (k === 'INPUT' || cond));
+  const needsNote = !!mode && (NOTE_REQUIRED.includes(mode) || (mode === 'DECIDE' && (k === 'INPUT' || cond)));
   const coStep = gate && !!d?.approverId; // TL / DQA approving before the head
-  const isHead = useStore((s) => s.people.find((p) => p.id === s.currentPersonId)?.role === 'HEAD');
+  const pickPerson = mode === 'REASSIGN' || mode === 'PRIORITISE';
   /** One click when no note is needed; otherwise open the note row. */
   const act = (m: ExceptionAction, conditional = false) => {
-    const noteRequired = m === 'PUSH_BACK' || m === 'RECYCLE' || m === 'STOP' || m === 'REASSIGN' || conditional || (m === 'DECIDE' && k === 'INPUT');
-    if (noteRequired) { setCond(conditional); setMode(m); return; }
-    if (decide(ex, m, '')) toast(`${coStep ? 'Approved' : primary.label}: ${d?.title ?? ex.title}`);
+    const form = NOTE_REQUIRED.includes(m) || m === 'REASSIGN' || m === 'PRIORITISE' || m === 'RECOVERY_PLAN' || conditional || (m === 'DECIDE' && k === 'INPUT');
+    if (form) { setCond(conditional); setMode(m); return; }
+    if (run(m, '')) toast(`${coStep ? 'Approved' : primary.label}: ${d?.title ?? ex.title}`);
   };
+  /** Disabled with the reason as its title: no permission, or this exact decision is already recorded. */
+  const why0 = (m: ExceptionAction) => (m === 'STOP' && stopDenied) || denied || (recorded?.action === m ? 'Already recorded' : '');
+  const btn = (m: ExceptionAction, label: ReactNode, variant: 'primary' | 'secondary' = 'secondary', conditional = false, extra?: { title?: string; ariaLabel?: string }) => (
+    <button type="button" onClick={() => act(m, conditional)} disabled={!!why0(m)} title={why0(m) || extra?.title} aria-label={extra?.ariaLabel} className={button(variant)}>{label}</button>
+  );
+  const more: { m: ExceptionAction; label: string }[] = [
+    { m: 'RECOVERY_PLAN', label: 'Ask for recovery plan' },
+    { m: 'REQUEST_INFO', label: 'Request information' },
+    { m: 'PRIORITISE', label: 'Prioritise…' },
+    ...(linkedProject && !gate ? [{ m: 'HOLD' as const, label: 'Put project on hold' }] : []),
+    ...(d ? [] : [{ m: 'REJECT' as const, label: 'Reject' }]), // asks already have Reject / Push back
+  ];
+  const menuItem = 'flex h-8 cursor-pointer items-center gap-2 rounded-input px-2 text-table text-foreground outline-none data-[highlighted]:bg-surface-hover data-[disabled]:cursor-not-allowed data-[disabled]:text-foreground-tertiary';
 
   return (
-    <li className={cx('border-b border-line px-4 py-3 last:border-0', mode && 'bg-accent-soft/40')}>
-      <div className={cx('flex gap-3', compact ? 'flex-col gap-1.5' : 'items-start')}>
-        <span className={cx('mt-0.5 shrink-0 rounded px-1.5 py-px text-center text-[11px] font-medium', compact ? 'self-start' : 'w-[92px]', RULE_TONE[ex.ruleId])} title={`Rule ${ex.ruleId}`}>
-          {badge}
-        </span>
+    <li className={cx('border-b border-border px-4 py-3 last:border-0', mode && 'bg-background-secondary')}>
+      <div className={cx('flex', compact ? 'flex-col gap-2' : 'flex-col gap-2 md:flex-row md:items-start md:gap-3')}>
+        <div className={cx(!compact && BADGE_COL)}>
+          <Badge tone={RULE_TONE[ex.ruleId]} title={`Rule ${ex.ruleId}`}>{badge}</Badge>
+        </div>
         <div className="min-w-0 flex-1">
-          <Link to={d?.projectId ? `/projects/${d.projectId}${d.kind === 'GATE' ? '?tab=gate' : ''}` : href} className="font-medium hover:text-accent hover:underline">{ex.title}</Link>
-          <div className="text-table text-ink-2">{ex.detail}</div>
-          {d?.lessons && <pre className="mt-1 whitespace-pre-wrap rounded-input bg-canvas px-2 py-1 font-mono text-[11px] leading-4 text-ink-2">{d.lessons}</pre>}
+          <Link to={d?.projectId ? `/projects/${d.projectId}${d.kind === 'GATE' ? '?tab=gate' : ''}` : href} className="text-body font-medium text-foreground hover:underline">{ex.title}</Link>
+          <div className="text-table text-foreground-secondary">{ex.detail}</div>
+          {siblings.length > 0 && <div className="text-meta text-foreground-secondary">Also: {[...new Set(siblings.map((x) => RULE_LABEL[x.ruleId]))].join(', ')}</div>}
+          {recorded && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-meta text-foreground-secondary">
+              <Badge tone="info">Following up</Badge>
+              <span>{EXCEPTION_ACTION_LABEL[recorded.action]} {fmtShort(recorded.at)} by {person(recorded.byId)}{recorded.ownerId ? ` · ${person(recorded.ownerId)}` : ''}{recorded.note ? ` · “${recorded.note}”` : ''}</span>
+            </div>
+          )}
+          {d?.lessons && <pre className="mt-1 whitespace-pre-wrap rounded-input bg-background-secondary px-2 py-1 font-sans text-meta text-foreground-secondary">{d.lessons}</pre>}
           {d?.kind === 'DATE_EXTENSION' && d.proposedDate && (
-            <div className="mt-0.5 text-table">Asks to move {d.taskId && <TaskDates id={d.taskId} />} → <b className="font-mono">{fmtShort(d.proposedDate)}</b></div>
+            <div className="mt-1 text-table">Asks to move {d.taskId && <TaskDates id={d.taskId} />} → <span className="font-medium tabular-nums">{fmtShort(d.proposedDate)}</span></div>
           )}
           {(trail.length > 0 || (mom && dateRule)) && (
-            <ul className="mt-1.5 flex flex-col gap-0.5 border-l-2 border-line pl-2 text-[11px] text-ink-2" aria-label="Trail">
+            <ul className="mt-2 flex flex-col gap-1 border-l-2 border-border pl-2 text-meta text-foreground-secondary" aria-label="Trail">
               {trail.map((c) => (
                 <li key={c.id}>
-                  <span className="font-mono">{fmtShort(c.at)}</span> · {person(c.byId)} moved {c.field} <span className="font-mono text-ink">{fmtShort(c.from)} → {fmtShort(c.to)}</span> · {reasonLabel(c.reasonCode)}{c.attributedTo ? ` · booked to ${teamLabel(c.attributedTo)}` : ''}
+                  <span className="tabular-nums">{fmtShort(c.at)}</span> · {person(c.byId)} moved {c.field} <span className="tabular-nums text-foreground">{fmtShort(c.from)} → {fmtShort(c.to)}</span> · {reasonLabel(c.reasonCode)}{c.attributedTo ? ` · booked to ${teamLabel(c.attributedTo)}` : ''}{c.originId ? ' · knock-on' : ''}
                 </li>
               ))}
               {mom && dateRule && mom.mom.decisions.map((d, i) => (
                 <li key={i}>
-                  <span className="font-mono">{fmtShort(mom.meeting.start.slice(0, 10))}</span> · <Link to={`/meetings/${mom.meeting.id}`} className="text-accent hover:underline">{mom.meeting.title}</Link> decided: “{d.text}”
+                  <span className="tabular-nums">{fmtShort(mom.meeting.start.slice(0, 10))}</span> · <Link to={`/meetings/${mom.meeting.id}`} className="font-medium text-foreground underline-offset-2 hover:underline">{mom.meeting.title}</Link> decided: “{d.text}”
                 </li>
               ))}
             </ul>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-2">
-            <span className="rounded border border-line px-1">{team}</span>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-foreground-secondary">
+            <Badge>{team}</Badge>
+            {itemId && <button type="button" onClick={() => openWorkItem(itemId)} className="font-medium text-foreground underline-offset-2 hover:underline">Open item</button>}
             {raisedBy && <span>raised by {person(raisedBy)}</span>}
-            <span className="font-mono">since {fmtShort(ex.since)}</span>
+            <span className="tabular-nums">since {fmtShort(ex.since)}</span>
+            {why && <span title="Why this is near the top">· {why}</span>}
           </div>
         </div>
         {!mode && (
-          <div className={cx('flex shrink-0 gap-1.5', compact && '[&>button]:h-9 [&>button]:flex-1 [&>button]:justify-center')}>
-            {gate && !coStep && (
-              <button type="button" onClick={() => act('DECIDE', true)} className="inline-flex h-7 items-center gap-1 rounded-input border border-accent bg-surface px-2.5 text-[12px] font-medium text-accent hover:bg-accent-soft">
-                Conditional go
-              </button>
+          <div className={cx('flex shrink-0 flex-wrap gap-2', compact && '[&>button]:h-9 [&>button]:flex-1')}>
+            {gate && !coStep && btn('DECIDE', 'Conditional go', 'secondary', true)}
+            {btn(primary.action, <>{primary.icon}{coStep ? 'Approve' : primary.label}</>, 'primary')}
+            {d && !involve && d.status === 'PENDING' && btn('REASSIGN', <><UserPlus size={13} aria-hidden />{compact ? 'Bring in' : ''}</>, 'secondary', false, { title: 'Bring someone in', ariaLabel: compact ? undefined : 'Bring someone in' })}
+            {gate && !coStep && btn('RECYCLE', 'Recycle')}
+            {gate && !coStep && !stopDenied && btn('STOP', 'Stop')}
+            {btn('PUSH_BACK', <><CornerUpLeft size={13} aria-hidden />{rejectLabel}</>)}
+            {!gate && !compact && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger disabled={!!denied} title={denied || 'More decisions'} aria-label="More decisions" className={button('secondary')}><MoreHorizontal size={14} aria-hidden /></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={6} className="z-50 w-56 rounded-card border border-border bg-surface p-1 shadow-popover">
+                    {more.map(({ m, label }) => (
+                      <DropdownMenu.Item key={m} disabled={!!why0(m)} className={menuItem} onSelect={() => act(m)}>{label}</DropdownMenu.Item>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
             )}
-            <button type="button" onClick={() => act(primary.action)} className="inline-flex h-7 items-center gap-1 rounded-input bg-accent px-2.5 text-[12px] font-medium text-surface hover:brightness-110">
-              {primary.icon}{coStep ? 'Approve' : primary.label}
-            </button>
-            {d && !involve && d.status === 'PENDING' && (
-              <button type="button" onClick={() => setMode('REASSIGN')} title="Bring someone in" className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
-                <UserPlus size={13} aria-hidden />{compact ? 'Bring in' : ''}
-              </button>
-            )}
-            {gate && !coStep && (
-              <button type="button" onClick={() => act('RECYCLE')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">Recycle</button>
-            )}
-            {gate && !coStep && isHead && (
-              <button type="button" onClick={() => act('STOP')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium text-late hover:border-late">Stop</button>
-            )}
-            <button type="button" onClick={() => act('PUSH_BACK')} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
-              <CornerUpLeft size={13} aria-hidden />{rejectLabel}
-            </button>
           </div>
         )}
       </div>
       {mode && (
-        <form className={cx('mt-2 flex flex-wrap gap-1.5', compact ? '[&>input]:basis-full' : 'ml-[104px] [&>input]:min-w-[180px]')} onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          {mode === 'REASSIGN' && (
-            <select autoFocus value={who} onChange={(e) => setWho(e.target.value)} aria-label="Person to bring in"
-              className="h-8 rounded-input border border-line bg-surface px-2 text-[13px] outline-none focus:border-accent">
-              <option value="">Bring in who?</option>
+        <form className={cx('mt-2 flex flex-wrap gap-2', compact ? '[&>input]:basis-full' : cx(UNDER_BADGE, '[&>input]:min-w-[180px]'))} onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          {pickPerson && (
+            <select autoFocus value={who} onChange={(e) => setWho(e.target.value)} aria-label={mode === 'PRIORITISE' ? 'Owner' : 'Person to bring in'}
+              className={field('w-auto max-w-full', 'sm')}>
+              <option value="">{mode === 'PRIORITISE' ? 'Owner?' : d ? 'Bring in who?' : 'New owner?'}</option>
               {people.filter((p) => p.role !== 'HEAD').map((p) => <option key={p.id} value={p.id}>{p.name} · {p.title}</option>)}
             </select>
           )}
           <input
-            autoFocus={mode !== 'REASSIGN'}
+            autoFocus={!pickPerson}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={cond ? 'Conditions to close (required): becomes a task for the project owner' : mode === 'RECYCLE' ? 'What must be reworked? (required)' : mode === 'STOP' ? 'Why stop the project? (required)' : mode === 'PUSH_BACK' && gate ? 'What must be fixed before the next review? (required)' : mode === 'PUSH_BACK' ? `Why? (required)` : needsNote ? 'Your reply (required)' : mode === 'REASSIGN' ? 'What should they do? (optional)' : 'One-line note (optional)'}
-            className="h-8 flex-1 rounded-input border border-line bg-surface px-2.5 text-[13px] outline-none focus:border-accent"
+            placeholder={cond ? 'Conditions to close (required): becomes a task for the project owner' : MODE_COPY[mode]?.placeholder ?? (mode === 'RECYCLE' ? 'What must be reworked? (required)' : mode === 'STOP' ? 'Why stop the project? (required)' : mode === 'PUSH_BACK' && gate ? 'What must be fixed before the next review? (required)' : mode === 'PUSH_BACK' ? 'Why? (required, sent to the owner and lead)' : needsNote ? 'Your reply (required)' : mode === 'REASSIGN' ? 'What should they do? (optional)' : 'One-line note (optional)')}
+            aria-label="Note"
+            className={field('w-auto flex-1', 'sm')}
           />
-          <button type="submit" disabled={(needsNote && !note.trim()) || (mode === 'REASSIGN' && !who)} className="h-8 rounded-input bg-accent px-3 text-[12px] font-medium text-surface disabled:opacity-40">
-            {cond ? 'Conditional go' : mode === 'PUSH_BACK' ? rejectLabel : mode === 'RECYCLE' ? 'Recycle' : mode === 'STOP' ? 'Stop project' : mode === 'REASSIGN' ? (meet ? 'Bring in & invite' : 'Bring in') : primary.label}
+          <button type="submit" disabled={(needsNote && !note.trim()) || (pickPerson && !who)} className={button(mode === 'STOP' ? 'danger' : 'primary')}>
+            {cond ? 'Conditional go' : mode === 'PUSH_BACK' ? rejectLabel : mode === 'RECYCLE' ? 'Recycle' : mode === 'STOP' ? 'Stop project' : mode === 'REASSIGN' ? (meet ? 'Bring in & invite' : d ? 'Bring in' : 'Reassign') : MODE_COPY[mode]?.submit ?? primary.label}
           </button>
-          <button type="button" onClick={() => { setMode(null); setNote(''); setCond(false); }} className="h-8 rounded-input px-2 text-[12px] text-ink-2 hover:text-ink">Cancel</button>
+          <button type="button" onClick={() => { setMode(null); setNote(''); setCond(false); setRework([]); }} className={button('ghost')}>Cancel</button>
+          {mode === 'RECYCLE' && <ReworkPicker projectId={d?.projectId} value={rework} onChange={setRework} />}
           {mode === 'REASSIGN' && (
-            <div className="flex basis-full flex-wrap items-center gap-2 text-[12px]">
+            <div className="flex basis-full flex-wrap items-center gap-2 text-table">
               <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={meet} onChange={(e) => setMeet(e.target.checked)} className="accent-[var(--accent)]" />
-                <CalendarPlus size={13} className="text-accent" aria-hidden /> Also schedule a meeting
+                <input type="checkbox" checked={meet} onChange={(e) => setMeet(e.target.checked)} className="accent-[var(--primary)]" />
+                <CalendarPlus size={13} aria-hidden /> Also schedule a meeting
               </label>
               {meet && (
                 <>
-                  <input type="date" value={meetDate} min={today} onChange={(e) => e.target.value && setMeetDate(e.target.value)} aria-label="Meeting date" className="h-7 rounded-input border border-line bg-surface px-1.5 font-mono" />
-                  <input type="time" value={meetTime} onChange={(e) => e.target.value && setMeetTime(e.target.value)} aria-label="Meeting time" className="h-7 rounded-input border border-line bg-surface px-1.5 font-mono" />
-                  <span className="text-ink-2">30 min Teams invite to them{d ? ' and the raiser' : ''}</span>
+                  <input type="date" value={meetDate} min={today} onChange={(e) => e.target.value && setMeetDate(e.target.value)} aria-label="Meeting date" className={field('w-auto tabular-nums', 'sm')} />
+                  <input type="time" value={meetTime} onChange={(e) => e.target.value && setMeetTime(e.target.value)} aria-label="Meeting time" className={field('w-auto tabular-nums', 'sm')} />
+                  <span className="text-foreground-secondary">30 min Teams invite to them{d ? ' and the raiser' : ''}</span>
+                  <SimulatedTag />
                 </>
               )}
             </div>
@@ -535,88 +708,7 @@ export function ExceptionRow({ ex, team, raisedBy, person, compact }: { ex: Exce
 
 function TaskDates({ id }: { id: string }) {
   const t = useStore((s) => s.tasks.find((x) => x.id === id));
-  return t ? <span className="font-mono">{fmtShort(t.committedDate)}</span> : null;
-}
-
-// ---- Roll-up: one row per project for its slipped dates (R1/R2), instead of one row per task or activity ---------
-
-const projectOf = (e: Exception, tasks: { id: string; projectId?: string | null }[]) =>
-  e.entityId.includes(':') ? e.entityId.split(':')[0] : tasks.find((t) => t.id === e.entityId)?.projectId ?? undefined;
-
-/** Keeps order; date exceptions of a project with 2+ of them collapse into one group at the first one's position. */
-function rollup(list: Exception[], tasks: { id: string; projectId?: string | null }[]): (Exception | { projectId: string; items: Exception[] })[] {
-  const byProject = new Map<string, Exception[]>();
-  for (const e of list) {
-    const pid = (e.ruleId === 'R1' || e.ruleId === 'R2') && projectOf(e, tasks);
-    if (pid) byProject.set(pid, [...(byProject.get(pid) ?? []), e]);
-  }
-  const out: (Exception | { projectId: string; items: Exception[] })[] = [];
-  const placed = new Set<string>();
-  for (const e of list) {
-    const pid = (e.ruleId === 'R1' || e.ruleId === 'R2') && projectOf(e, tasks);
-    const group = pid ? byProject.get(pid)! : null;
-    if (!pid || !group || group.length < 2) out.push(e);
-    else if (!placed.has(pid)) { placed.add(pid); out.push({ projectId: pid, items: group }); }
-  }
-  return out;
-}
-
-function ProjectRollup({ projectId, items, row }: { projectId: string; items: Exception[]; row: (e: Exception) => JSX.Element }) {
-  const p = useStore((s) => s.projects.find((x) => x.id === projectId));
-  const tasks = useStore((s) => s.tasks);
-  const teams = useStore((s) => s.teams);
-  const decide = useStore((s) => s.decideException);
-  const [open, setOpen] = useState(false);
-  const [pushing, setPushing] = useState(false);
-  const [note, setNote] = useState('');
-  // Worst slip: latest forecast among the items (tasks by id, activities from the plan).
-  const forecastOf = (e: Exception) => e.entityId.includes(':')
-    ? p?.plan?.find((a) => `${projectId}:${a.activityId}` === e.entityId)?.forecastEnd ?? ''
-    : tasks.find((t) => t.id === e.entityId)?.forecastDate ?? '';
-  const worst = items.reduce((w, e) => (forecastOf(e) > forecastOf(w) ? e : w), items[0]);
-  const worstDate = forecastOf(worst);
-  const over = p?.nextMilestoneDate && worstDate ? daysBetween(p.nextMilestoneDate, worstDate) : 0;
-  const team = shortTeam(teams.find((t) => t.id === p?.teamId)?.name ?? '');
-  return (
-    <li className="border-b border-line px-4 py-3 last:border-0">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 w-[92px] shrink-0 rounded bg-late-soft px-1.5 py-px text-center text-[11px] font-medium text-late">Project at risk</span>
-        <div className="min-w-0 flex-1">
-          <Link to={`/projects/${projectId}`} className="font-medium hover:text-accent hover:underline">{p?.name ?? projectId}</Link>
-          <div className="text-table text-ink-2">
-            <b className="text-ink">{items.length} items</b> land after “{p?.nextMilestone}” ({p?.nextMilestoneDate ? fmtShort(p.nextMilestoneDate) : '–'})
-            {over > 0 && <>, worst <b className="text-late">+{over}d</b>: {worst.title.split(' · ')[0]}</>}
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-2">
-            <span className="rounded border border-line px-1">{team}</span>
-            <button type="button" onClick={() => setOpen(!open)} className="inline-flex items-center gap-0.5 font-medium text-accent hover:underline">
-              <ChevronRight size={12} className={cx('transition', open && 'rotate-90')} aria-hidden />{open ? 'Hide' : 'Show'} items
-            </button>
-          </div>
-        </div>
-        {!pushing && (
-          <div className="flex shrink-0 gap-1.5">
-            <button type="button" onClick={() => items.forEach((e) => decide(e, (e.ruleId === 'R1' || e.ruleId === 'R2') ? 'ACCEPT_DATE' : 'DECIDE', 'Accepted for the whole project'))}
-              className="inline-flex h-7 items-center gap-1 rounded-input bg-accent px-2.5 text-[12px] font-medium text-surface hover:brightness-110">
-              <CalendarCheck size={13} aria-hidden />Accept all dates
-            </button>
-            <button type="button" onClick={() => setPushing(true)} className="inline-flex h-7 items-center gap-1 rounded-input border border-line bg-surface px-2.5 text-[12px] font-medium hover:border-accent">
-              <CornerUpLeft size={13} aria-hidden />Push back
-            </button>
-          </div>
-        )}
-      </div>
-      {pushing && (
-        <form className="ml-[104px] mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (note.trim()) items.forEach((x) => decide(x, 'PUSH_BACK', note.trim())); }}>
-          <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="What should the team do to hold the milestone? (required)"
-            className="h-8 flex-1 rounded-input border border-line bg-surface px-2.5 text-[13px] outline-none focus:border-accent" />
-          <button type="submit" disabled={!note.trim()} className="h-8 rounded-input bg-accent px-3 text-[12px] font-medium text-surface disabled:opacity-40">Push back all</button>
-          <button type="button" onClick={() => { setPushing(false); setNote(''); }} className="h-8 rounded-input px-2 text-[12px] text-ink-2 hover:text-ink">Cancel</button>
-        </form>
-      )}
-      {open && <ul className="ml-[104px] mt-2 rounded-input border border-line bg-canvas">{items.map(row)}</ul>}
-    </li>
-  );
+  return t ? <span className="tabular-nums">{fmtShort(t.committedDate)}</span> : null;
 }
 
 // ---- Department blocker heatmap ----------------------------------------------------------------------------
@@ -633,38 +725,46 @@ export function BlockerHeatmap({ teamId }: { teamId?: string }) {
   const top = rows[0];
 
   return (
-    <section className="card p-4" aria-label="Department blocker heatmap">
-      <h2 className="mb-3 text-[15px] font-semibold">Who is holding work{top && <span className="ml-2 text-table font-normal text-ink-2">most: <span className="font-medium text-[color:var(--heat)]">{name(top.toId)}</span></span>}</h2>
+    <section className="min-w-0" aria-label="Department blocker heatmap">
+      <Panel
+        title="Who is holding work"
+        actions={top && <span className="text-table text-foreground-secondary">most: <span className="font-medium text-danger">{name(top.toId)}</span></span>}
+        bodyClassName="p-4"
+      >
       <table className="w-full table-fixed text-table">
         <thead>
-          <tr className="text-[11px] text-ink-2">
+          <tr className="text-meta text-foreground-secondary">
             <th className="w-[38%] pb-1 text-left font-medium">Receiving</th>
-            {AGE_BUCKETS.map((b) => <th key={b} className="pb-1 font-mono font-medium">{b}d</th>)}
+            {AGE_BUCKETS.map((b) => <th key={b} className="pb-1 font-medium tabular-nums">{b}d</th>)}
             <th className="pb-1 text-right font-medium">Total</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.toId} className="cursor-pointer hover:bg-canvas" onClick={() => navigate(`/requests?to=${r.toId}`)} title={`Open ${name(r.toId)} queue`}>
-              <td className="truncate py-0.5 pr-2">{name(r.toId)}</td>
+            <tr key={r.toId} className="cursor-pointer transition-colors hover:bg-surface-hover" onClick={() => navigate(`/requests?to=${r.toId}`)} title={`Open ${name(r.toId)} queue`}>
+              <td className="truncate py-1 pr-2">
+                <Link to={`/requests?to=${r.toId}`} onClick={(e) => e.stopPropagation()} className="text-foreground hover:underline">{name(r.toId)}</Link>
+              </td>
               {r.cells.map((n, i) => {
                 const pct = n ? 12 + Math.round((n / max) * 58) : 0; // capped at 70% so ink text stays >= 4.5:1
                 return (
                   <td key={i} className="p-0.5">
                     <div
-                      className={cx('num grid h-7 place-items-center rounded-[4px] text-[12px] font-medium', n ? 'text-ink' : 'text-line')}
-                      style={{ background: n ? `color-mix(in srgb, var(--heat) ${pct}%, var(--heat-base))` : 'var(--canvas)' }}
+                      className={cx('grid h-7 place-items-center rounded text-meta font-medium tabular-nums', n ? 'text-foreground' : 'text-foreground-tertiary')}
+                      style={{ background: n ? `color-mix(in srgb, var(--heat) ${pct}%, var(--heat-base))` : 'var(--background-secondary)' }}
                     >
                       {n || '·'}
                     </div>
                   </td>
                 );
               })}
-              <td className="num py-0.5 text-right font-medium">{r.total}</td>
+              <td className="py-1 text-right font-medium tabular-nums">{r.total}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {rows.length === 0 && <p className="text-table text-foreground-secondary">No open requests.</p>}
+      </Panel>
     </section>
   );
 }
@@ -680,101 +780,31 @@ function LoadTop10() {
   const rows = useMemo(() => topLoad({ tasks, people, demoToday: today, projects }), [tasks, people, today, projects]);
   const scale = Math.max(cap * 1.5, ...rows.map((r) => r.load));
   return (
-    <section className="card p-4" aria-label="Load per person">
-      <h2 className="mb-3 text-[15px] font-semibold">Load this week · top 10 <span className="num text-table font-normal text-ink-2">cap {cap}</span></h2>
-      <ul className="flex flex-col gap-1.5">
-        {rows.map(({ person, load }) => (
-          <li key={person.id} className="grid grid-cols-[130px_1fr_32px] items-center gap-2 text-table">
-            <span className="truncate">{person.name}</span>
-            <span className="relative h-2.5 rounded-full bg-canvas">
-              <span className={cx('absolute inset-y-0 left-0 rounded-full', load > cap * 1.2 ? 'bg-late' : load > cap ? 'bg-risk' : 'bg-accent')} style={{ width: `${(load / scale) * 100}%` }} />
-              <span aria-hidden className="absolute -top-0.5 h-3.5 w-px bg-ink" style={{ left: `${(cap / scale) * 100}%` }} />
-            </span>
-            <span className="num text-right">{load}</span>
-          </li>
-        ))}
-      </ul>
+    <section aria-label="Load per person">
+      <Panel title="Load this week · top 10" actions={<span className="text-table tabular-nums text-foreground-secondary">cap {cap}</span>} bodyClassName="p-4">
+        <ul className="flex flex-col gap-2">
+          {rows.map(({ person, load }) => (
+            <li key={person.id} className="grid grid-cols-[130px_1fr_32px] items-center gap-2 text-table">
+              <span className="truncate">{person.name}</span>
+              <span className="relative h-2 rounded-full bg-surface-active">
+                <span className={cx('absolute inset-y-0 left-0 rounded-full', load > cap * 1.2 ? 'bg-danger' : load > cap ? 'bg-warning' : 'bg-neutral')} style={{ width: `${(load / scale) * 100}%` }} />
+                <span aria-hidden className="absolute -top-1 h-4 w-px bg-foreground" style={{ left: `${(cap / scale) * 100}%` }} />
+              </span>
+              <span className={cx('text-right tabular-nums', load > cap * 1.2 ? 'text-danger' : load > cap && 'text-warning')}>{load}</span>
+            </li>
+          ))}
+        </ul>
+      </Panel>
     </section>
   );
 }
 
 // ---- Portfolio board ---------------------------------------------------------------------------------------
 
-const COLUMNS = [
-  { id: 'CE', label: 'Concept' }, { id: 'PROTO', label: 'Proto' }, { id: 'DV', label: 'Design validation' },
-  { id: 'PP', label: 'Pilot production' }, { id: 'MP', label: 'Mass production' }, { id: 'OTHER', label: 'Tooling, infra, on hold' },
-] as const;
-const RAG_ORDER = { red: 0, amber: 1, green: 2 } as const;
-
-/** Projects by stage; `teamId` fixes it to one team (team page, Q4). */
+/** Stage board for a team or the whole portfolio: the shared Projects board (one implementation, src/features/project/views). */
 export function PortfolioBoard({ teamId }: { teamId?: string }) {
-  const projects = useStore((s) => s.projects);
-  const tasks = useStore((s) => s.tasks);
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const [picked, setTeam] = useState<string>('ALL');
-  const team = teamId ?? picked;
-  const cards = useMemo(() => projects.map((p) => {
-    const open = tasks.filter((t) => t.projectId === p.id && isOpen(t));
-    const forecast = open.reduce((m, t) => (t.forecastDate > m ? t.forecastDate : m), p.nextMilestoneDate ?? '');
-    const waitingOn = requests.find((r) => r.projectId === p.id && isRequestLive(r))?.toId;
-    return { p, forecast, waitingOn, open: open.length };
-  }), [projects, tasks, requests]);
-  const modelTeams = teams.filter((t) => projects.some((p) => p.teamId === t.id));
-  const visible = cards.filter((c) => team === 'ALL' || c.p.teamId === team);
-  const col = (p: Project) => (['CE', 'PROTO', 'DV', 'PP', 'MP'].includes(p.stage) && !p.onHold ? p.stage : 'OTHER');
-  const name = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
-
-  return (
-    <section className="mt-6" aria-label="Portfolio board">
-      <div className="mb-3 flex items-end justify-between">
-        <h2 className="text-[15px] font-semibold">Portfolio by stage <span className="num text-table font-normal text-ink-2">{visible.length}</span></h2>
-        <div className={cx('flex gap-1', teamId && 'hidden')}>
-          {[{ id: 'ALL', name: 'All teams' }, ...modelTeams].map((t) => (
-            <button key={t.id} type="button" onClick={() => setTeam(t.id)}
-              className={cx('rounded-full border px-2.5 py-0.5 text-[12px]', team === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink-2 hover:text-ink')}>
-              {t.id === 'ALL' ? t.name : shortTeam(t.name)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="grid grid-cols-6 gap-3">
-        {COLUMNS.map((c) => {
-          const list = visible.filter((x) => col(x.p) === c.id).sort((a, b) => RAG_ORDER[a.p.rag] - RAG_ORDER[b.p.rag]);
-          return (
-            <div key={c.id} className="flex flex-col rounded-card border border-line bg-canvas">
-              <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                <span className="text-[12px] font-semibold">{c.label}</span>
-                <span className="num text-[12px] text-ink-2">{list.length}</span>
-              </div>
-              <div className="relative flex max-h-[560px] flex-col gap-2 overflow-y-auto p-2">
-                {list.length === 0 && <div className="py-6 text-center text-table text-ink-2">No projects</div>}
-                {list.map(({ p, forecast, waitingOn }) => (
-                  <Link key={p.id} to={`/projects/${p.id}`} className={cx('group block rounded-input border bg-surface p-2.5 hover:border-accent', p.rag === 'red' ? 'border-l-[3px] border-line border-l-late' : 'border-line')}>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-2 text-[12px] font-medium leading-4">{p.name}</span>
-                      <RagDot rag={p.rag} className="mt-1" />
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-2">
-                      <span>{name(p.teamId)}</span>
-                      {p.customer && <><span aria-hidden>·</span><span>{p.customer}</span></>}
-                      {c.id === 'OTHER' && <span className="ml-auto font-mono uppercase">{p.onHold ? 'hold' : p.stage.toLowerCase()}</span>}
-                    </div>
-                    {p.nextMilestoneDate && (
-                      <div className="mt-2 border-t border-line pt-1.5">
-                        <div className="truncate text-[11px] text-ink-2">{p.nextMilestone}</div>
-                        <DatePair committed={p.nextMilestoneDate} forecast={forecast} className="text-[11px]" />
-                      </div>
-                    )}
-                    {waitingOn && <WaitingChip to={name(waitingOn)} className="mt-1.5" />}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <Link to="/projects" className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline">All projects <ArrowRight size={12} aria-hidden /></Link>
-    </section>
-  );
+  const rows = useProjectRows();
+  const today = useStore((s) => s.demoToday);
+  const mine = useMemo(() => (teamId ? rows.filter((r) => r.p.teamId === teamId) : rows), [rows, teamId]);
+  return <ProjectBoard rows={mine} today={today} />;
 }

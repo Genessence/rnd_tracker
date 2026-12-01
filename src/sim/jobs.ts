@@ -2,6 +2,7 @@
 import { isOpen, isOverdue } from '../domain/metrics';
 import type { Task } from '../domain/types';
 import { fmtShort, isWorkingDay, weekEnd } from '../lib/dates';
+import { esc } from '../lib/html';
 import { useStore } from '../store/store';
 import { sendEmail } from './mailer';
 import { notify } from './notifications';
@@ -9,7 +10,7 @@ import { notify } from './notifications';
 const li = (t: Task, s = useStore.getState()) => {
   const project = s.projects.find((p) => p.id === t.projectId)?.name;
   const late = t.forecastDate !== t.committedDate ? ` <span style="color:var(--late)">(forecast ${fmtShort(t.forecastDate)})</span>` : '';
-  return `<li data-task="${t.id}"><b>${t.title}</b>${project && !t.title.includes(project) ? ` · ${project}` : ''}<br/><span style="color:var(--ink-2)">Committed ${fmtShort(t.committedDate)}</span>${late}</li>`;
+  return `<li data-task="${t.id}"><b>${esc(t.title)}</b>${project && !t.title.includes(project) ? ` · ${esc(project)}` : ''}<br/><span style="color:var(--ink-2)">Committed ${fmtShort(t.committedDate)}</span>${late}</li>`;
 };
 
 /** Sends the 08:30 digest for demoToday to everyone with overdue or this-week items, skipping people already sent. */
@@ -32,7 +33,7 @@ export function run0830() {
     sendEmail({
       kind: 'DIGEST', toIds: [p.id], at, relatedId: p.id,
       subject: `Your 08:30 digest: ${overdue.length} overdue, ${dueToday.length} due today, ${week.length} later this week`,
-      html: `<p>Good morning ${p.name.split(' ')[0]},</p><p>Here is what is on your plate today.</p>${section('Overdue', overdue)}${section('Due today', dueToday)}${section('Later this week', week)}`,
+      html: `<p>Good morning ${esc(p.name.split(' ')[0])},</p><p>Here is what is on your plate today.</p>${section('Overdue', overdue)}${section('Due today', dueToday)}${section('Later this week', week)}`,
     });
     n++;
   }
@@ -72,10 +73,11 @@ function afterReply(emailId: string, taskId: string, reply: 'DONE' | 'NEW_DATE',
   if (leader && leader !== from?.id) notify(leader, `${from?.name ?? 'Someone'} replied by email: ${task.title}: ${text}`, '/my-day', 'INFO', taskId);
 }
 
-/** Reply "Done": closes the task. */
+/** Reply "Done": closes the task (as the recipient; nothing is recorded if they may not). */
 export function replyDone(emailId: string, taskId: string) {
-  asRecipient(emailId, () => useStore.getState().completeTask(taskId));
-  afterReply(emailId, taskId, 'DONE', 'Done');
+  const ok = asRecipient(emailId, () => useStore.getState().completeTask(taskId) as unknown) !== false;
+  if (ok) afterReply(emailId, taskId, 'DONE', 'Done');
+  return ok;
 }
 
 /** Reply with new date: moves the forecast (needs a reason, like everywhere else). Returns false if refused. */

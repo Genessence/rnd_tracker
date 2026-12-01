@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const ROUTES = ['/styleguide', '/debug', '/tower'];
+const ROUTES = ['/styleguide', '/debug', '/tower', '/projects/prj-rac-01', '/labs', '/programmes/prg-tdodu'];
 
 for (const route of ROUTES) {
   test(`renders #${route} without console errors`, async ({ page }) => {
@@ -24,12 +24,15 @@ test('date change inside the milestone: engineer asks, team lead approves, head 
   await page.goto('/#/tower');
   await as('RAC engineer');
   await page.goto('/#/my-day');
-  await page.getByRole('button', { name: /Waiting on/ }).nth(3).click();
-  await page.getByRole('tab', { name: 'Head / TL' }).click();
-  await page.getByRole('button', { name: /Date extension/ }).click();
-  await expect(page.getByText('Approver: Satbir Singh')).toBeVisible();
-  await page.locator('textarea').fill('Fixture rework');
-  await page.getByRole('button', { name: /^Send to team lead/ }).click();
+  // A task inside its DV milestone on a non-red project, committed today: the default new date is 20 Oct.
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'WAC high-depth condenser coil: drawing release', exact: true }) });
+  await row.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Change commitment' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Change commitment' });
+  await expect(sheet.getByText('Approver: Satbir Singh')).toBeVisible();
+  await sheet.locator('textarea').fill('Fixture rework');
+  await sheet.getByRole('button', { name: /^Send to team lead/ }).click();
+  await expect(sheet).toHaveCount(0);
   await as('RAC team leader');
   await page.goto('/#/my-day');
   await page.getByRole('button', { name: /^Approve 20 Oct/ }).click(); // one click, no note needed

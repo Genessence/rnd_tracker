@@ -8,15 +8,28 @@ export interface Bucket {
   count: number;
 }
 
+/** Counted in totals: a forecast move on a task or activity. Request-date changes are excluded: their effect is booked
+ *  on the items they moved, so counting both would double-count. */
+const isItemMove = (c: DateChange) => c.entity !== 'request' && c.field === 'forecast';
+
+/** A root cause: not caused by another task/activity change. A knock-on of a request-date change is still a root
+ *  cause for the ledger (the request change itself is not counted); a plan cascade is not. */
+export function isRootCause(c: DateChange, byId: Map<string, DateChange>): boolean {
+  if (!c.originId) return true;
+  const origin = byId.get(c.originId);
+  return !origin || origin.entity === 'request'; // origin outside the list given: count it (pass `all` to resolve)
+}
+
 /**
- * Calendar days lost (forecast moved later) on tasks and activities, grouped by reason code or by the
- * team/department the change was attributed to. Request-date changes are excluded: their effect is booked
- * on the items they moved, so counting both would double-count.
+ * Calendar days lost (forecast moved later) on tasks and activities, grouped by reason code or by the team/department
+ * the change was attributed to. Root causes only by default: a cascade that pushed ten later activities counts once,
+ * on the change that started it. `all` resolves origins when `changes` is a filtered subset.
  */
-export function daysLost(changes: DateChange[], by: 'reasonCode' | 'attributedTo'): Bucket[] {
+export function daysLost(changes: DateChange[], by: 'reasonCode' | 'attributedTo', opts: { gross?: boolean; all?: DateChange[] } = {}): Bucket[] {
+  const byId = new Map((opts.all ?? changes).map((c) => [c.id, c]));
   const m = new Map<string, Bucket>();
   for (const c of changes) {
-    if (c.entity === 'request' || c.field !== 'forecast') continue;
+    if (!isItemMove(c) || (!opts.gross && !isRootCause(c, byId))) continue;
     const days = daysBetween(c.from, c.to);
     if (days <= 0) continue;
     const key = (by === 'reasonCode' ? c.reasonCode : c.attributedTo) ?? 'unattributed';
@@ -28,8 +41,39 @@ export function daysLost(changes: DateChange[], by: 'reasonCode' | 'attributedTo
   return [...m.values()].sort((a, b) => b.days - a.days || a.key.localeCompare(b.key));
 }
 
-export const daysLostByReason = (changes: DateChange[]) => daysLost(changes, 'reasonCode');
-export const daysLostByDepartment = (changes: DateChange[]) => daysLost(changes, 'attributedTo');
+export const daysLostByReason = (changes: DateChange[], all?: DateChange[]) => daysLost(changes, 'reasonCode', { all });
+export const daysLostByDepartment = (changes: DateChange[], all?: DateChange[]) => daysLost(changes, 'attributedTo', { all });
+
+export interface LedgerSummary {
+  /** (1) Every recorded revision, any entity or field. */
+  revisions: number;
+  /** (2) Gross activity-days lost: every later forecast move on tasks / activities, cascades included. */
+  grossDays: number;
+  /** Root-cause days: what attribution totals add up to (cascades counted once, on their origin). */
+  rootDays: number;
+  followOns: number;
+}
+export function ledgerSummary(changes: DateChange[], all: DateChange[] = changes): LedgerSummary {
+  const byId = new Map(all.map((c) => [c.id, c]));
+  let grossDays = 0, rootDays = 0, followOns = 0;
+  for (const c of changes) {
+    if (!isItemMove(c)) continue;
+    const d = Math.max(0, daysBetween(c.from, c.to));
+    grossDays += d;
+    if (isRootCause(c, byId)) rootDays += d; else followOns++;
+  }
+  return { revisions: changes.length, grossDays, rootDays, followOns };
+}
+
+/** Ledger periods relative to the demo clock (never a fixed date). */
+export type LedgerPeriod = 'all' | '7d' | '30d';
+export const PERIOD_DAYS: Record<Exclude<LedgerPeriod, 'all'>, number> = { '7d': 7, '30d': 30 };
+/** First demo date inside the period (inclusive), or null for all history. */
+export const periodStart = (period: LedgerPeriod, demoToday: string) => (period === 'all' ? null : addDays(demoToday, -(PERIOD_DAYS[period] - 1)));
+export const inPeriod = (changes: DateChange[], period: LedgerPeriod, demoToday: string) => {
+  const from = periodStart(period, demoToday);
+  return from ? changes.filter((c) => c.at >= from && c.at <= demoToday) : changes;
+};
 
 export interface TatRow {
   dept: string; // dependency team id, or 'internal'

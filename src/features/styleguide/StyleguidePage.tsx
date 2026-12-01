@@ -1,129 +1,235 @@
-import type { ReactNode } from 'react';
-import { Button, DatePair, KpiTile, Lozenge, Panel, RagDot, SimulatedTag, StageRail, WaitingChip } from '../../design';
-import { useStore } from '../../store/store';
-import type { StageCode } from '../../domain/types';
+// #/styleguide: the live reference for docs/DESIGN_SYSTEM.md. Every sample renders the real component.
+import { CalendarX, Gavel, MoreHorizontal, Search, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ActionCard, Avatar, Badge, button, DatePair, Dialog, Drawer, EmptyState, Field, IconButton, Input, KpiStrip, KpiTile, PageHeader,
+  Panel, RagDot, Segmented, Select, SimulatedTag, StageRail, StatusBadge, StatusDot, table, Tabs, TabsContent, TabsList, TabsTrigger,
+  Textarea, WaitingChip, cx,
+} from '../../design';
+import { STAGE_LABEL, type StageCode } from '../../domain/types';
+import { toast } from '../../store/toast';
 
-const TOKENS = ['canvas', 'surface', 'line', 'ink', 'ink-2', 'accent', 'accent-soft', 'ok', 'risk', 'late', 'wait', 'hold'];
+const COLOURS: { group: string; tokens: string[] }[] = [
+  { group: 'Surfaces', tokens: ['background', 'background-secondary', 'surface', 'surface-hover', 'surface-active'] },
+  { group: 'Text', tokens: ['foreground', 'foreground-secondary', 'foreground-tertiary'] },
+  { group: 'Lines', tokens: ['border', 'border-hover', 'border-strong'] },
+  { group: 'Action', tokens: ['primary', 'focus'] },
+  { group: 'Status', tokens: ['success', 'success-soft', 'warning', 'warning-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'neutral', 'neutral-soft'] },
+];
+const TYPE: [string, string, string][] = [
+  ['text-title', 'Page title', '24 / 32 / 600'],
+  ['text-section', 'Section heading', '16 / 24 / 600'],
+  ['text-panel', 'Panel heading', '14 / 20 / 600'],
+  ['text-body', 'Body: DV closure moved to 21 Oct, waiting on DQA', '14 / 20 / 400'],
+  ['text-table', 'Table: MHI 15K3S · DV closure · Jatin Sharma', '13 / 20 / 400'],
+  ['text-meta', 'Metadata: raised by Abhishek Sharma · 10 Oct', '12 / 16 / 400'],
+  ['text-kpi tabular-nums', '206', '28 / 36 / 600'],
+];
+const SPACING = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64];
 const STAGES: StageCode[] = ['CE', 'PROTO', 'DV', 'PP', 'MP', 'TOOLING', 'INFRA', 'ON_HOLD'];
+const ROWS = [
+  { id: 'req-001', title: 'MHI 15K3S software validation', to: 'DQA', status: 'COMMITTED' as const, committed: '2026-10-15', forecast: '2026-10-20' },
+  { id: 'req-014', title: 'Hitachi WAC grill tool', to: 'Plant PPC', status: 'OPEN' as const, committed: '2026-10-18', forecast: '2026-10-18' },
+  { id: 'req-022', title: '22K H&C Tower proto software', to: 'Electronics', status: 'ACCEPTED' as const, committed: '2026-10-08', forecast: '2026-10-06' },
+];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="card p-6">
-      <h2 className="mb-4 text-[15px] font-semibold">{title}</h2>
-      {children}
+    <section className="flex flex-col gap-3">
+      <h2 className="text-section">{title}</h2>
+      <div className="card p-4 md:p-6">{children}</div>
     </section>
   );
 }
-
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[180px_1fr] items-center gap-4 border-t border-line py-2.5 first:border-t-0">
-      <span className="font-mono text-table text-ink-2">{label}</span>
-      <div className="flex flex-wrap items-center gap-3">{children}</div>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border py-3 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[180px_1fr] md:items-center md:gap-4">
+      <span className="font-mono text-meta text-foreground-secondary">{label}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-3">{children}</div>
     </div>
   );
 }
 
 export function StyleguidePage() {
+  const [dialog, setDialog] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [seg, setSeg] = useState<'all' | 'red' | 'amber'>('all');
   return (
-    <main className="mx-auto flex max-w-content flex-col gap-6 px-6 py-8">
-      <header>
-        <p className="font-mono text-table uppercase tracking-wider text-ink-2">R&amp;D Control Tower · design system</p>
-        <h1 className="text-title font-semibold">Styleguide</h1>
-        <p className="mt-1 max-w-2xl text-ink-2">
-          "Drawing office": warm paper, precise 1 px lines, mono numbers. Teal is the tower, violet always means waiting on someone else.
-        </p>
-      </header>
+    <main className="mx-auto flex w-full max-w-content flex-col gap-8 px-4 py-6 md:px-6 2xl:px-8">
+      <PageHeader title="Styleguide" actions={<Link to="/tower" className={button()}>Back to app</Link>} />
 
-      <Section title="Tokens">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          {TOKENS.map((t) => (
-            <div key={t} className="overflow-hidden rounded-card border border-line">
-              <div className="h-12" style={{ background: `var(--${t})` }} />
-              <div className="bg-surface px-2 py-1.5 font-mono text-table">--{t}</div>
+      <Section title="Colour">
+        {COLOURS.map(({ group, tokens }) => (
+          <Row key={group} label={group}>
+            {tokens.map((t) => (
+              <div key={t} className="flex w-40 items-center gap-2">
+                <span className="h-8 w-8 shrink-0 rounded-input border border-border" style={{ background: `var(--${t})` }} />
+                <span className="font-mono text-meta text-foreground-secondary">{t}</span>
+              </div>
+            ))}
+          </Row>
+        ))}
+      </Section>
+
+      <Section title="Typography">
+        {TYPE.map(([cls, sample, spec]) => (
+          <Row key={cls} label={cls.split(' ')[0]}><span className={cls}>{sample}</span><span className="text-meta text-foreground-tertiary">{spec}</span></Row>
+        ))}
+        <Row label="font-mono"><span className="num text-table">req-001 · prj-rac-01 · A3_7_9</span><span className="text-meta text-foreground-tertiary">Identifiers only</span></Row>
+      </Section>
+
+      <Section title="Spacing">
+        <div className="flex flex-wrap items-end gap-4">
+          {SPACING.map((n) => (
+            <div key={n} className="flex flex-col items-center gap-2">
+              <span className="block bg-info" style={{ width: n, height: n }} />
+              <span className="num text-meta text-foreground-secondary">{n}</span>
             </div>
           ))}
         </div>
-        <div className="mt-6 flex flex-wrap items-baseline gap-6">
-          <span className="text-title font-semibold">Page title 20</span>
-          <span className="text-body">Body 13 IBM Plex Sans</span>
-          <span className="text-table">Table 12</span>
-          <span className="font-mono text-kpi">206</span>
-          <span className="font-mono text-table">tsk-011 · 2026-10-16</span>
+      </Section>
+
+      <Section title="Buttons">
+        <Row label="variants">
+          <button type="button" className={button('primary')}>New project</button>
+          <button type="button" className={button('secondary')}>Add task</button>
+          <button type="button" className={button('ghost')}>Cancel</button>
+          <button type="button" className={button('danger')}>Stop project</button>
+          <button type="button" className={button('primary')} disabled title="Complete the gate deliverables first">Request gate review</button>
+        </Row>
+        <Row label="sizes">
+          <button type="button" className={button('secondary', undefined, 'sm')}>Small 32</button>
+          <button type="button" className={button('secondary', undefined, 'md')}>Default 36</button>
+          <button type="button" className={button('secondary', undefined, 'lg')}>Large 40</button>
+        </Row>
+        <Row label="IconButton">
+          <IconButton label="Search"><Search size={15} /></IconButton>
+          <IconButton label="More actions" variant="secondary"><MoreHorizontal size={15} /></IconButton>
+          <IconButton label="Close"><X size={15} /></IconButton>
+        </Row>
+      </Section>
+
+      <Section title="Form controls">
+        <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Project name"><Input placeholder="e.g. MHI 2028 BEE line-up" /></Field>
+          <Field label="Reason"><Select defaultValue="WAITING_DEPT"><option value="WAITING_DEPT">Waiting on another department</option><option value="SUPPLIER">Supplier / material delay</option></Select></Field>
+          <Field label="Committed date" hint="Working days only"><Input type="date" defaultValue="2026-10-16" /></Field>
+          <Field label="Disabled"><Input value="Satbir Singh" disabled readOnly /></Field>
+          <Field label="Note" className="md:col-span-2"><Textarea placeholder="What changed and why" /></Field>
         </div>
       </Section>
 
-      <Section title="StageRail">
-        {STAGES.map((s) => (
-          <Row key={s} label={s}>
-            <StageRail stage={s} />
-            <StageRail stage={s} size="sm" />
-          </Row>
-        ))}
-        <Row label="DV, on hold">
-          <StageRail stage="DV" onHold />
-          <StageRail stage="DV" onHold size="sm" />
+      <Section title="Tabs and filters">
+        <Row label="Tabs">
+          <Tabs defaultValue="plan" className="w-full">
+            <TabsList label="Project"><TabsTrigger value="plan">Plan</TabsTrigger><TabsTrigger value="gate">Gate</TabsTrigger><TabsTrigger value="meetings">Meetings</TabsTrigger></TabsList>
+            <TabsContent value="plan" className="pt-3 text-table text-foreground-secondary">137 activities across CE, Proto, DV, PP, MP.</TabsContent>
+            <TabsContent value="gate" className="pt-3 text-table text-foreground-secondary">4 of 5 DV deliverables done.</TabsContent>
+            <TabsContent value="meetings" className="pt-3 text-table text-foreground-secondary">No meetings scheduled.</TabsContent>
+          </Tabs>
+        </Row>
+        <Row label="Segmented">
+          <Segmented label="Status" value={seg} onChange={setSeg} options={[{ value: 'all', label: 'All' }, { value: 'red', label: 'Red' }, { value: 'amber', label: 'At risk' }]} />
         </Row>
       </Section>
 
-      <Section title="DatePair">
-        <Row label="on plan"><DatePair committed="2026-10-16" forecast="2026-10-16" /></Row>
-        <Row label="slipped +6d"><DatePair committed="2026-10-16" forecast="2026-10-22" /></Row>
-        <Row label="early −2d"><DatePair committed="2026-10-16" forecast="2026-10-14" /></Row>
+      <Section title="Status">
+        <Row label="Badge">
+          <Badge>Not started</Badge><Badge tone="info">In progress</Badge><Badge tone="warning">Pending</Badge><Badge tone="danger">Overdue</Badge><Badge tone="success">Done</Badge>
+        </Row>
+        <Row label="StatusBadge request">
+          {(['OPEN', 'ACKNOWLEDGED', 'COMMITTED', 'ACCEPTED', 'DONE', 'REJECTED'] as const).map((s) => <StatusBadge key={s} kind="request" status={s} />)}
+        </Row>
+        <Row label="StatusBadge task">
+          {(['OPEN', 'IN_PROGRESS', 'BLOCKED', 'DONE'] as const).map((s) => <StatusBadge key={s} kind="task" status={s} />)}
+        </Row>
+        <Row label="StatusBadge decision">
+          {(['PENDING', 'DECIDED', 'PUSHED_BACK'] as const).map((s) => <StatusBadge key={s} kind="decision" status={s} />)}
+        </Row>
+        <Row label="StatusDot / RagDot">
+          <RagDot rag="green" showLabel /><RagDot rag="amber" showLabel /><RagDot rag="red" showLabel /><StatusDot tone="info" label="In progress" showLabel />
+        </Row>
+        <Row label="SimulatedTag"><SimulatedTag /><SimulatedTag label="Simulated Teams" /></Row>
+        <Row label="Avatar"><Avatar name="Mahender Kumar" /><Avatar name="Satbir Singh" /><Avatar name="Jatin Sharma" /></Row>
       </Section>
 
-      <Section title="WaitingChip">
-        <Row label="static">
-          <WaitingChip to="DQA" />
-          <WaitingChip to="Electronics" />
-          <WaitingChip to="R&D head" />
+      <Section title="Manufacturing">
+        <Row label="StageRail md">
+          <div className="flex w-full min-w-0 flex-col gap-2 overflow-x-auto">{STAGES.map((s) => <div key={s} className="flex items-center gap-3"><span className="w-16 text-meta text-foreground-secondary">{STAGE_LABEL[s]}</span><StageRail stage={s} trackStep={1} /></div>)}</div>
         </Row>
-        <Row label="clickable">
-          <WaitingChip to="DQA" onClick={() => undefined} />
-          <WaitingChip to="Plant (PPC)" onClick={() => undefined} />
-        </Row>
+        <Row label="StageRail sm"><StageRail stage="DV" size="sm" /><StageRail stage="PP" size="sm" onHold /></Row>
+        <Row label="DatePair"><DatePair committed="2026-10-16" forecast="2026-10-16" /><DatePair committed="2026-10-16" forecast="2026-10-21" /><DatePair committed="2026-10-16" forecast="2026-10-14" /></Row>
+        <Row label="WaitingChip"><WaitingChip to="DQA" /><WaitingChip to="Electronics" onClick={() => toast('Opens req-001')} /></Row>
       </Section>
 
-      <Section title="RagDot">
-        <Row label="with label">
-          <RagDot rag="green" showLabel />
-          <RagDot rag="amber" showLabel />
-          <RagDot rag="red" showLabel />
-        </Row>
-        <Row label="dot only (sr label)">
-          <RagDot rag="green" />
-          <RagDot rag="amber" />
-          <RagDot rag="red" />
-        </Row>
-      </Section>
-
-      <Section title="KpiTile">
-        <div className="flex flex-wrap gap-3">
-          <KpiTile label="Open" value={206} />
-          <KpiTile label="Overdue" value={42} tone="late" delta={3} goodWhen="down" hint="vs last week" />
-          <KpiTile label="Due this week" value={59} delta={-4} goodWhen="down" spark={[48, 52, 61, 57, 59]} />
-          <KpiTile label="Waiting on others" value={91} tone="wait" spark={[80, 84, 88, 91]} />
-          <KpiTile label="Needs head" value={24} tone="accent" delta={0} onClick={() => undefined} />
+      <Section title="KPI strip">
+        <div className="flex flex-col gap-4">
+          <KpiStrip label="Needs your action">
+            <ActionCard n={19} title="Decisions & input" icon={Gavel} tone="accent" onClick={() => undefined} />
+            <ActionCard n={0} title="Approvals & gates" icon={ShieldCheck} tone="accent" />
+            <ActionCard n={3} title="Date extensions" icon={CalendarX} tone="late" onClick={() => undefined} />
+            <ActionCard n={5} title="Involve people" icon={UserPlus} tone="risk" onClick={() => undefined} sub="Biggest: Electronics (31)" />
+          </KpiStrip>
+          <KpiStrip label="Headline numbers">
+            <KpiTile label="Open items" value={206} delta={0} hint="13 Oct deck: 206" />
+            <KpiTile label="Overdue" value={42} tone="late" delta={3} />
+            <KpiTile label="Waiting on others" value={91} tone="wait" delta={-4} />
+            <KpiTile label="Projects at red" value={16} tone="late" />
+          </KpiStrip>
         </div>
       </Section>
 
-      <Section title="SimulatedTag">
-        <Row label="default"><span>Join on Teams</span><SimulatedTag /></Row>
-        <Row label="custom"><span>Upload to AQMS</span><SimulatedTag label="Simulated AQMS" /></Row>
+      <Section title="Panel, table and empty state">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <Panel title="Requests" count={ROWS.length} actions={<button type="button" className={button()}>Raise request</button>}>
+            <div className={table.wrap}>
+              <table className={table.table}>
+                <thead><tr><th className={table.th}>ID</th><th className={table.th}>Request</th><th className={table.th}>To</th><th className={table.th}>Committed → forecast</th><th className={table.th}>Status</th></tr></thead>
+                <tbody>
+                  {ROWS.map((r) => (
+                    <tr key={r.id} className={table.tr}>
+                      <td className={cx(table.td, 'num text-foreground-secondary')}>{r.id}</td>
+                      <td className={table.td}><button type="button" className="text-left hover:underline">{r.title}</button></td>
+                      <td className={table.td}><WaitingChip to={r.to} /></td>
+                      <td className={table.td}><DatePair committed={r.committed} forecast={r.forecast} /></td>
+                      <td className={table.td}><StatusBadge kind="request" status={r.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+          <Panel title="Goes to head" count={0}>
+            <EmptyState action={<button type="button" className={button()}>Ask R&amp;D head</button>}>No pending decisions.</EmptyState>
+          </Panel>
+        </div>
       </Section>
 
-      <Section title="Primitives">
-        <Row label="Button"><Button>Default</Button><Button variant="primary">Primary</Button><Button variant="subtle">Subtle</Button><Button disabled>Disabled</Button></Row>
-        <Row label="Lozenge">{(['neutral', 'accent', 'ok', 'risk', 'late', 'wait'] as const).map((t) => <Lozenge key={t} tone={t}>{t}</Lozenge>)}</Row>
-        <Row label="Panel"><Panel title="Panel title" actions={<Button variant="subtle">Action</Button>} className="w-80"><p className="px-4 py-3 text-ink-2">Body content.</p></Panel></Row>
-        <Row label="Interface style"><UiToggle /></Row>
+      <Section title="Overlays">
+        <Row label="Dialog / Drawer / Toast">
+          <button type="button" className={button()} onClick={() => setDialog(true)}>Open dialog</button>
+          <button type="button" className={button()} onClick={() => setDrawer(true)}>Open drawer</button>
+          <button type="button" className={button()} onClick={() => toast('Committed 15 Oct: MHI 15K3S software validation')}>Show toast</button>
+          <button type="button" className={button()} onClick={() => toast('Marked done: DV closure', { undo: () => undefined })}>Toast with undo</button>
+        </Row>
       </Section>
+
+      <Dialog open={dialog} onOpenChange={setDialog} title="New project"
+        footer={<><button type="button" className={button('ghost')} onClick={() => setDialog(false)}>Cancel</button><button type="button" className={button('primary')} onClick={() => setDialog(false)}>Start project</button></>}>
+        <div className="flex flex-col gap-4">
+          <Field label="Name"><Input placeholder="e.g. 1.5TR Inverter Split" /></Field>
+          <Field label="Start date"><Input type="date" defaultValue="2026-10-13" /></Field>
+        </div>
+      </Dialog>
+      <Drawer open={drawer} onOpenChange={setDrawer} title={<span><span className="num text-foreground-secondary">req-001</span> MHI 15K3S software validation</span>}
+        footer={<button type="button" className={button('primary')} onClick={() => setDrawer(false)}>Commit 15 Oct</button>}>
+        <dl className="grid grid-cols-[120px_1fr] gap-y-3 text-table">
+          <dt className="text-foreground-secondary">Blocks</dt><dd>DV closure · MHI 15K3S</dd>
+          <dt className="text-foreground-secondary">Needed by</dt><dd>16 Oct</dd>
+          <dt className="text-foreground-secondary">Status</dt><dd><StatusBadge kind="request" status="ACKNOWLEDGED" /></dd>
+        </dl>
+      </Drawer>
     </main>
   );
-}
-
-function UiToggle() {
-  const mode = useStore((s) => s.uiMode);
-  const setMode = useStore((s) => s.setUiMode);
-  return <Button onClick={() => setMode(mode === 'calm' ? 'classic' : 'calm')}>Now {mode}: switch to {mode === 'calm' ? 'classic' : 'calm'}</Button>;
 }

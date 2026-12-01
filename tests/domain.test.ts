@@ -106,7 +106,8 @@ describe('rules R1-R6', () => {
   it('R1 fires above 7 days slip, not at 7; red project also routes to head', () => {
     expect(fired(world({ tasks: [task({ forecastDate: '2026-10-24' })] }), 'R1').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ forecastDate: '2026-10-23' })] }), 'R1')).toHaveLength(0);
-    const red = world({ projects: [{ ...project, rag: 'red' }], tasks: [task({ forecastDate: '2026-10-24' })] });
+    // Phase 02: "red" is the effective health (projectHealth), not the stored deck RAG; an approved override makes it red here.
+    const red = world({ projects: [{ ...project, rag: 'red', ragOverride: { rag: 'red', note: '', byId: 'head', at: TODAY } }], tasks: [task({ forecastDate: '2026-10-24' })] });
     expect(fired(red, 'R1').map((e) => e.routedToId)).toEqual(['lead', 'head']);
   });
 

@@ -1,26 +1,21 @@
 // Simulated Outlook: every email the tower sent, as a mail client. Digest and assignment mails can be replied to.
-import { Mail } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { PageHeader } from '../../app/Shell';
-import { cx, SimulatedTag } from '../../design';
+import { Avatar, Badge, cx, PageHeader, Segmented, Select, SimulatedTag, type Tone } from '../../design';
 import type { Email, Person } from '../../domain/types';
 import { fmtDay, fmtLong } from '../../lib/dates';
 import { HERO_TASK_ID } from '../../domain/seed';
 import { addWorkingDays, fmtShort } from '../../lib/dates';
 import { useStore } from '../../store/store';
+import { useShallow } from 'zustand/react/shallow';
 
 const KINDS: Email['kind'][] = ['DIGEST', 'ASSIGNMENT', 'REQUEST', 'COMMITMENT', 'ESCALATION', 'MOM', 'INVITE', 'REMINDER', 'WEEKLY'];
 const KIND_LABEL: Record<Email['kind'], string> = {
   DIGEST: '08:30 digest', ASSIGNMENT: 'Assignment', REQUEST: 'Request', COMMITMENT: 'Commitment', REMINDER: 'Reminder',
   ESCALATION: 'Escalation', MOM: 'MOM', INVITE: 'Invite', WEEKLY: 'Weekly',
 };
-const KIND_TONE: Record<Email['kind'], string> = {
-  DIGEST: 'border-accent text-accent bg-accent-soft', ASSIGNMENT: 'border-ink-2 text-ink bg-canvas',
-  REQUEST: 'border-wait text-wait bg-wait-soft', COMMITMENT: 'border-ok text-ok bg-ok-soft',
-  ESCALATION: 'border-late text-late bg-late-soft', MOM: 'border-accent text-accent bg-surface',
-  INVITE: 'border-wait text-wait bg-surface', REMINDER: 'border-risk text-risk bg-risk-soft', WEEKLY: 'border-ink-2 text-ink-2 bg-surface',
-};
+/** Colour only where the kind carries a status meaning; everything else stays neutral. */
+const KIND_TONE: Partial<Record<Email['kind'], Tone>> = { ESCALATION: 'danger', REMINDER: 'warning', COMMITMENT: 'success', REQUEST: 'info' };
 const SENDER = { name: 'R&D Control Tower', email: 'control-tower.demo@example.com' };
 
 const when = (at: string) => {
@@ -34,6 +29,7 @@ export function OutboxPage() {
   const [params, setParams] = useSearchParams();
   const kind = params.get('kind') as Email['kind'] | null;
   const person = params.get('to') ?? '';
+  const selId = params.get('id');
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v); else next.delete(k);
@@ -53,81 +49,76 @@ export function OutboxPage() {
   }, [emails]);
   const list = useMemo(
     () => emails
-      .filter((e) => (!kind || e.kind === kind) && (!person || e.toIds.includes(person) || e.ccIds?.includes(person)))
+      // A linked email (?id=) always stays in the list, whatever the filters.
+      .filter((e) => e.id === selId || ((!kind || e.kind === kind) && (!person || e.toIds.includes(person) || e.ccIds?.includes(person))))
       .slice().reverse(),
-    [emails, kind, person],
+    [emails, kind, person, selId],
   );
   const catalogue = useCatalogue();
-  const selected = [...catalogue, ...list].find((e) => e.id === params.get('id')) ?? catalogue[0];
+  const selected = [...catalogue, ...list].find((e) => e.id === selId) ?? catalogue[0];
+  useEffect(() => { if (selId) document.querySelector(`[data-email="${CSS.escape(selId)}"]`)?.scrollIntoView?.({ block: 'nearest' }); }, [selId]);
+  const count = (n: number) => <span className="ml-1.5 tabular-nums text-foreground-secondary">{n}</span>;
+  const group = 'border-b border-border bg-background-secondary px-4 py-1.5 text-meta font-medium text-foreground-secondary';
+  const rowCls = (id: string) => cx('flex w-full flex-col gap-1 border-b border-l-2 border-b-border px-4 py-3 text-left transition-colors',
+    id === selected?.id ? 'border-l-foreground bg-surface-active' : 'border-l-transparent hover:bg-surface-hover');
 
   return (
     <>
-      <PageHeader
-        title="Outbox"
-        subtitle={<><SimulatedTag label="Simulated Outlook" className="ml-1 align-middle" /></>}
-      />
+      <PageHeader title="Outbox" subtitle={<SimulatedTag label="Simulated Outlook" />} />
 
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <Chip active={!kind} onClick={() => set('kind', null)} label="All" n={emails.length} />
-        {KINDS.filter((k) => counts.get(k)).map((k) => (
-          <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)} label={KIND_LABEL[k]} n={counts.get(k) ?? 0} />
-        ))}
-        <label className="ml-auto flex items-center gap-2 text-table text-ink-2">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="min-w-0 max-w-full overflow-x-auto">
+          <Segmented
+            label="Email type"
+            value={kind ?? ''}
+            onChange={(v) => set('kind', !v || v === kind ? null : v)}
+            options={[
+              { value: '', label: <>All{count(emails.length)}</> },
+              ...KINDS.filter((k) => counts.get(k)).map((k) => ({ value: k, label: <>{KIND_LABEL[k]}{count(counts.get(k) ?? 0)}</> })),
+            ]}
+          />
+        </div>
+        <label className="flex items-center gap-2 text-table text-foreground-secondary lg:ml-auto">
           Person
-          <select
-            value={person}
-            onChange={(e) => set('to', e.target.value || null)}
-            className="h-8 rounded-input border border-line bg-surface px-2 text-[12px] text-ink"
-          >
+          <Select fieldSize="sm" className="!w-auto" value={person} onChange={(e) => set('to', e.target.value || null)}>
             <option value="">Everyone ({recipients.length})</option>
             {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          </Select>
         </label>
       </div>
 
-      <div className="card grid h-[calc(100vh-13rem)] min-h-[520px] grid-cols-[380px_1fr] overflow-hidden">
-        <ul className="overflow-y-auto border-r border-line" aria-label="Emails">
-          <li className="border-b border-line bg-canvas px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-2">Email types · {catalogue.length}</li>
+      <div className="card grid overflow-hidden lg:h-[calc(100vh-15rem)] lg:min-h-[520px] lg:grid-cols-[380px_minmax(0,1fr)]">
+        <ul className="max-h-80 overflow-y-auto border-b border-border lg:max-h-none lg:border-b-0 lg:border-r" aria-label="Emails">
+          <li className={group}>Email types · <span className="tabular-nums">{catalogue.length}</span></li>
           {catalogue.map((e) => (
             <li key={e.id}>
-              <button type="button" onClick={() => set('id', e.id)}
-                className={cx('flex w-full flex-col gap-1 border-b border-l-2 border-b-line px-4 py-2.5 text-left', e.id === selected?.id ? 'border-l-accent bg-accent-soft' : 'border-l-transparent hover:bg-canvas')}>
-                <span className="flex items-center gap-2"><KindTag kind={e.kind} /><span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{e.label}</span></span>
-                <span className="truncate text-[12px] text-ink-2">{e.trigger}</span>
+              <button type="button" onClick={() => set('id', e.id)} className={rowCls(e.id)}>
+                <span className="flex items-center gap-2"><KindTag kind={e.kind} /><span className="min-w-0 flex-1 truncate text-table font-medium text-foreground">{e.label}</span></span>
+                <span className="truncate text-meta text-foreground-secondary">{e.trigger}</span>
               </button>
             </li>
           ))}
-          <li className="border-b border-line bg-canvas px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-2">Sent in this demo · {list.length}</li>
+          <li className={group}>Sent in this demo · <span className="tabular-nums">{list.length}</span></li>
           {list.length === 0 && (
-            <li className="px-6 py-16 text-center text-ink-2">
-              <Mail size={22} className="mx-auto mb-2" aria-hidden />
-              {emails.length ? 'No email matches these filters.' : 'Actions in the demo (assigning a task, publishing a MOM, moving the clock) add emails here.'}
+            <li className="px-4 py-8 text-center text-table text-foreground-secondary">
+              {emails.length ? 'No emails match these filters.' : 'No emails sent yet.'}
             </li>
           )}
           {list.map((e) => (
             <li key={e.id}>
-              <button
-                type="button"
-                onClick={() => set('id', e.id)}
-                className={cx(
-                  'flex w-full flex-col gap-1 border-b border-l-2 border-b-line px-4 py-2.5 text-left',
-                  e.id === selected?.id ? 'border-l-accent bg-accent-soft' : 'border-l-transparent hover:bg-canvas',
-                )}
-              >
+              <button type="button" data-email={e.id} onClick={() => set('id', e.id)} className={rowCls(e.id)}>
                 <span className="flex items-center gap-2">
                   <KindTag kind={e.kind} />
-                  <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{names(e.toIds, byId)}</span>
-                  <span className="num shrink-0 text-[11px] text-ink-2">{when(e.at)}</span>
+                  <span className="min-w-0 flex-1 truncate text-meta font-medium text-foreground">{names(e.toIds, byId)}</span>
+                  <span className="shrink-0 text-meta tabular-nums text-foreground-secondary">{when(e.at)}</span>
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px]">{e.subject}</span>
-                </span>
+                <span className="truncate text-table text-foreground">{e.subject}</span>
               </button>
             </li>
           ))}
         </ul>
-        <div className="overflow-y-auto bg-canvas">
-          {selected ? <EmailView key={selected.id} email={selected} byId={byId} /> : <div className="grid h-full place-items-center text-ink-2">Select an email.</div>}
+        <div className="min-w-0 overflow-y-auto bg-surface">
+          {selected ? <EmailView key={selected.id} email={selected} byId={byId} /> : <div className="grid h-full place-items-center p-8 text-table text-foreground-secondary">Select an email.</div>}
         </div>
       </div>
     </>
@@ -138,22 +129,8 @@ function names(ids: string[], byId: Map<string, Person>) {
   return ids.map((id) => byId.get(id)?.name ?? id).join(', ');
 }
 
-function Chip({ active, onClick, label, n }: { active: boolean; onClick: () => void; label: string; n: number }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cx('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium', active ? 'border-accent bg-accent text-surface' : 'border-line bg-surface text-ink hover:border-accent')}
-    >
-      {label}
-      <span className={cx('num text-[11px]', active ? 'text-surface' : 'text-ink-2')}>{n}</span>
-    </button>
-  );
-}
-
 function KindTag({ kind }: { kind: Email['kind'] }) {
-  return <span className={cx('shrink-0 rounded border px-1.5 font-mono text-[10px] uppercase leading-4 tracking-wide', KIND_TONE[kind])}>{KIND_LABEL[kind]}</span>;
+  return <Badge tone={KIND_TONE[kind] ?? 'neutral'}>{KIND_LABEL[kind]}</Badge>;
 }
 
 function EmailView({ email, byId }: { email: Email; byId: Map<string, Person> }) {
@@ -162,29 +139,26 @@ function EmailView({ email, byId }: { email: Email; byId: Map<string, Person> })
     return p ? `${p.name} <${p.email}>` : id;
   }).join('; ');
   return (
-    <article className="mx-auto max-w-[760px] p-6">
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <h2 className="text-[17px] font-semibold leading-6">{email.subject}</h2>
-        <KindTag kind={email.kind} />
+    <article className="max-w-[760px] p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <h2 className="min-w-0 text-section text-foreground">{email.subject}</h2>
+        <span className="flex items-center gap-2"><KindTag kind={email.kind} /><SimulatedTag label="Simulated Outlook" /></span>
       </div>
-      <div className="mb-4 flex gap-3 border-b border-line pb-4">
-        <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink">
-          <span className="block h-2.5 w-2.5 rotate-45 bg-accent" />
-        </span>
-        <dl className="grid flex-1 grid-cols-[40px_1fr] gap-x-2 text-table">
-          <dt className="text-ink-2">From</dt><dd><b className="font-medium">{SENDER.name}</b> <span className="text-ink-2">&lt;{SENDER.email}&gt;</span></dd>
-          <dt className="text-ink-2">To</dt><dd>{addr(email.toIds)}</dd>
-          {!!email.ccIds?.length && <><dt className="text-ink-2">Cc</dt><dd>{addr(email.ccIds)}</dd></>}
-          <dt className="text-ink-2">Sent</dt><dd className="num">{fmtLong(email.at.split(' ')[0])}{email.at.includes(' ') ? ` · ${email.at.split(' ')[1]}` : ''}</dd>
+      <div className="mb-4 flex gap-3 border-b border-border pb-4">
+        <Avatar name={SENDER.name} className="!h-9 !w-9" />
+        <dl className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-table">
+          <dt className="text-foreground-secondary">From</dt><dd className="break-words"><span className="font-medium text-foreground">{SENDER.name}</span> <span className="text-foreground-secondary">&lt;{SENDER.email}&gt;</span></dd>
+          <dt className="text-foreground-secondary">To</dt><dd className="break-words text-foreground">{addr(email.toIds)}</dd>
+          {!!email.ccIds?.length && <><dt className="text-foreground-secondary">Cc</dt><dd className="break-words text-foreground">{addr(email.ccIds)}</dd></>}
+          <dt className="text-foreground-secondary">Sent</dt><dd className="tabular-nums text-foreground">{fmtLong(email.at.split(' ')[0])}{email.at.includes(' ') ? ` · ${email.at.split(' ')[1]}` : ''}</dd>
         </dl>
-        <SimulatedTag label="Simulated Outlook" className="self-start" />
       </div>
       <div
-        className="card px-6 py-5 text-[13px] leading-[21px] [&_a]:text-accent [&_a]:underline [&_h4]:mb-1 [&_h4]:mt-4 [&_h4]:text-[12px] [&_h4]:font-semibold [&_h4]:uppercase [&_h4]:tracking-wide [&_h4]:text-ink-2 [&_li]:mb-1.5 [&_p]:mb-2 [&_table]:my-2 [&_td]:border [&_td]:border-line [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-line [&_th]:bg-canvas [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+        className="overflow-x-auto text-body text-foreground [&_a]:text-foreground [&_a]:underline [&_h4]:mb-1 [&_h4]:mt-4 [&_h4]:text-meta [&_h4]:font-semibold [&_h4]:text-foreground-secondary [&_li]:mb-1.5 [&_p]:mb-2 [&_table]:my-2 [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-background-secondary [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
         // Self-generated by src/sim and the store, never user HTML from outside the demo.
         dangerouslySetInnerHTML={{ __html: email.html }}
       />
-      {'trigger' in email && <p className="mt-3 rounded-input border border-line bg-surface px-3 py-2 text-table text-ink-2"><b className="text-ink">When it is sent:</b> {(email as Sample).trigger}</p>}
+      {'trigger' in email && <p className="mt-4 rounded-input border border-border bg-background-secondary px-3 py-2 text-table text-foreground-secondary"><span className="font-medium text-foreground">When it is sent:</span> {(email as Sample).trigger}</p>}
     </article>
   );
 }
@@ -193,7 +167,7 @@ type Sample = Email & { label: string; trigger: string };
 
 /** One sample of every email type, built from the live demo data so the client sees real names and dates. */
 function useCatalogue(): Sample[] {
-  const st = useStore();
+  const st = useStore(useShallow((s) => ({ demoToday: s.demoToday, people: s.people, tasks: s.tasks, projects: s.projects })));
   return useMemo(() => {
     const today = st.demoToday, P = (id: string) => st.people.find((p) => p.id === id);
     const head = 'p-mahender', lead = 'p-satbir-singh', eng = 'p-jatin-sharma';

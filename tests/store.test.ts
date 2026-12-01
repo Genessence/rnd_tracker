@@ -13,13 +13,12 @@ const task = (id: string) => s().tasks.find((t) => t.id === id)!;
 beforeEach(() => s().resetDemo());
 
 describe('store actions', () => {
-  it('resetDemo restores data but keeps the chosen UI style', () => {
-    s().setUiMode('classic');
+  it('resetDemo restores the seed state', () => {
     s().setPersona('p-jatin-sharma');
+    s().createTask({ title: 'Scratch task' });
     s().resetDemo();
-    expect(s().uiMode).toBe('classic');
     expect(s().currentPersonId).not.toBe('p-jatin-sharma');
-    s().setUiMode('calm');
+    expect(s().tasks.some((t) => t.title === 'Scratch task')).toBe(false);
   });
   it('moveForecast refuses without a reason, and logs a DateChange with one', () => {
     s().setPersona('p-jatin-sharma');
@@ -74,7 +73,9 @@ describe('store actions', () => {
     expect(selectExceptions(s()).length).toBeGreaterThan(n);
     s().resetDemo();
     expect(task('tsk-011').forecastDate).toBe('2026-10-16');
-    expect(selectCounts(s())).toEqual({ open: 206, overdue: 42, dueThisWeek: 59, waiting: 91 });
+    // Deck 206 open + the two open demo tasks (corrective, recovery plan; both flagged demo, due this week).
+    expect(selectCounts(s())).toEqual({ open: 208, overdue: 42, dueThisWeek: 61, waiting: 91 });
+    expect(s().tasks.filter((t) => t.demo && t.status !== 'DONE')).toHaveLength(2);
   });
 
   it('plan activities a person owns show on their My Day, and Done clears them', () => {
@@ -166,7 +167,16 @@ describe('store actions', () => {
     s().setPersona('p-satbir-singh');
     const pid = s().createProject({ name: 'Gate SAC', teamId: 'rac', startDate: '2026-10-13', engineerIds: ['p-jatin-sharma'] });
     expect(s().requestGate(pid)).toBeUndefined(); // checklist open
-    for (const a of gateChecklist(s().projects.find((p) => p.id === pid)!).items) s().completeTask(`${pid}:${a.activityId}`);
+    const items = gateChecklist(s().projects.find((p) => p.id === pid)!).items;
+    for (const a of items) s().completeTask(`${pid}:${a.activityId}`);
+    expect(s().requestGate(pid)).toBeUndefined(); // done is not approved (Phase 04)
+    // CE deliverables: evidence → submit → the team lead (CE co-approver) approves.
+    for (const a of items) {
+      const id = `${pid}:${a.activityId}`;
+      expect(s().addEvidence(id, { kind: 'sample', name: 'FFR_checklist.pdf', ref: 'ffr' })).toBe(true);
+      expect(s().submitDeliverable(id)).toBe(true);
+      expect(s().reviewDeliverable(id, 'APPROVE')).toBe(true);
+    }
     const ask = s().requestGate(pid)!;
     expect(ask).toBeTruthy();
     expect(s().requestGate(pid)).toBeUndefined(); // one pending review at a time
@@ -183,15 +193,17 @@ describe('store actions', () => {
     expect(s().tasks.length).toBe(before + 1);
   });
 
-  it('RAG goes live for a project touched in the app; untouched projects keep the deck RAG', () => {
+  it('health is derived for every project (no stale RAG): a touched project turns red; the stored deck RAG is untouched', async () => {
+    // Phase 02: was "RAG goes live for a project touched in the app; untouched projects keep the deck RAG". Health is now a
+    // selector (projectHealth) over every project; project.rag stays the 13 Oct deck value for every project.
+    const { projectHealth } = await import('../src/domain/health');
     const before = s().projects.map((p) => p.rag);
-    s().setPersona('p-jatin-sharma');
     const t = s().tasks.find((x) => x.projectId && x.status !== 'DONE' && s().projects.find((p) => p.id === x.projectId)?.nextMilestoneDate && !s().projects.find((p) => p.id === x.projectId)?.onHold)!;
+    s().setPersona(t.ownerIds[0]); // Phase 02: only the owner (or their lead / the head) may move a forecast
     const p0 = s().projects.find((p) => p.id === t.projectId)!;
     s().moveForecast('task', t.id, addDays(p0.nextMilestoneDate!, 10), 'WAITING_DEPT');
-    expect(s().projects.find((p) => p.id === p0.id)!.rag).toBe('red');
-    const others = s().projects.filter((p) => p.id !== p0.id).map((p) => p.rag);
-    expect(others).toEqual(before.filter((_, i) => s().projects[i].id !== p0.id));
+    expect(projectHealth(s().projects.find((p) => p.id === p0.id)!, s())).toMatchObject({ calculated: 'red', effective: 'red', source: 'calculated' });
+    expect(s().projects.map((p) => p.rag)).toEqual(before);
   });
 
   it('R7: past its date and not re-forecast goes to the team leader', () => {
@@ -204,19 +216,24 @@ describe('store actions', () => {
     }
   });
 
-  it('request closure: delivered unblocks the task; not received re-blocks; scorecard counts on-time', async () => {
+  it('request closure: delivered awaits receipt; not received re-blocks; received unblocks; scorecard counts on-time', async () => {
     const { deliveryScorecard } = await import('../src/domain/ledger');
     const reqId = s().setWaitingOn('tsk-004', { kind: 'DEPT', id: 'plant-ppc' })!;
+    s().setPersona('p-plant-ppc-lead'); // the department itself (not R&D on its behalf), so receipt is a separate step
     s().acknowledgeRequest(reqId);
     s().commitRequest(reqId, '2026-10-20');
     s().deliverRequest(reqId);
     expect(s().requests.find((r) => r.id === reqId)).toMatchObject({ status: 'DONE', deliveredAt: '2026-10-13' });
-    expect(task('tsk-004').waitingOn).toBeNull();
+    expect(task('tsk-004').waitingOn).toMatchObject({ id: 'plant-ppc', note: 'Delivered, awaiting receipt' });
+    s().setPersona('p-mahender');
     s().confirmDelivery(reqId, false, 'drawing missing');
     expect(s().requests.find((r) => r.id === reqId)!.status).toBe('COMMITTED');
     expect(task('tsk-004').waitingOn).toMatchObject({ kind: 'DEPT', id: 'plant-ppc' });
+    s().setPersona('p-plant-ppc-lead');
     s().deliverRequest(reqId);
+    s().setPersona('p-mahender');
     s().confirmDelivery(reqId, true);
+    expect(task('tsk-004').waitingOn).toBeNull();
     expect(s().requests.find((r) => r.id === reqId)!.receivedAt).toBe('2026-10-13');
     expect(deliveryScorecard(s().requests).find((r) => r.dept === 'plant-ppc')).toMatchObject({ delivered: 1, onTime: 1 });
   });
@@ -227,7 +244,7 @@ describe('store actions', () => {
     expect(s().commitRequest('req-001', '2026-10-15')).toBe(true);
     const r = () => s().requests.find((x) => x.id === 'req-001')!;
     expect(r().status).toBe('ACCEPTED');
-    expect(r().history.at(-1)!.detail).toContain('entered by R&D');
+    expect(r().history.at(-1)).toMatchObject({ byId: 'p-jatin-sharma', onBehalfOf: 'dqa' });
     expect(s().emails.at(-1)!.toIds).toEqual(['p-dqa-lead']);
     expect(task('tsk-011').forecastDate).toBe('2026-10-16');
     s().deliverRequest('req-001');
@@ -272,7 +289,7 @@ describe('store actions', () => {
 describe('questionnaire phase 2: gates, status override, roles', () => {
   const hero = () => s().projects.find((p) => p.id === 'prj-rac-01')!;
   const signOff = () => useStore.setState((st) => ({ projects: st.projects.map((p) => (p.id !== 'prj-rac-01' ? p
-    : { ...p, plan: p.plan!.map((a) => (a.stage === p.stage && (a.kind === 'approval' || a.kind === 'documentation') ? { ...a, status: 'DONE' as const } : a)) })) }));
+    : { ...p, plan: p.plan!.map((a) => (a.stage === p.stage && (a.kind === 'approval' || a.kind === 'documentation') ? { ...a, status: 'DONE' as const, deliverable: { mandatory: true, status: 'APPROVED' as const, revision: 1, history: [] } } : a)) })) }));
   const exFor = (id: string) => selectExceptions(s()).find((e) => e.entityId === id)!;
 
   it('DV gate: DQA approves first, then the head; Go moves to PP', () => {
@@ -318,15 +335,16 @@ describe('questionnaire phase 2: gates, status override, roles', () => {
     expect(s().projects.find((p) => p.id === 'prj-structure-02')!.trackStep).toBe(1);
   });
 
-  it('team lead asks to override status; head approves; it sticks', () => {
+  it('team lead asks to override status; head approves; it sticks', async () => {
     s().setPersona('p-satbir-singh');
     const id = s().requestRagOverride('prj-rac-01', 'green', 'Customer moved the milestone')!;
     s().setPersona('p-mahender');
     s().decideException(exFor(id), 'DECIDE', '');
-    expect(hero()).toMatchObject({ rag: 'green', ragOverride: { rag: 'green' } });
+    expect(hero()).toMatchObject({ ragOverride: { rag: 'green' } });
     s().setPersona('p-jatin-sharma');
     s().moveForecast('task', 'tsk-011', '2026-11-20', 'SUPPLIER'); // would be red
-    expect(hero().rag).toBe('green');
+    const { projectHealth } = await import('../src/domain/health');
+    expect(projectHealth(hero(), s())).toMatchObject({ calculated: 'red', override: 'green', effective: 'green', source: 'override' });
   });
 
   it('management is view only', () => {
@@ -338,10 +356,10 @@ describe('questionnaire phase 2: gates, status override, roles', () => {
 });
 
 describe('weekly export (Q5)', () => {
-  it('builds the four review tables from the store', async () => {
+  it('builds the review tables from the store (Phase 04 4K adds milestones, decisions, gates, meeting actions)', async () => {
     const { tables } = await import('../src/features/export/weeklyExport');
     const t = tables(s());
-    expect(t.map((x) => x.name)).toEqual(['Projects', 'Blockers', 'Days lost', 'Reviews 15-30 days']);
+    expect(t.map((x) => x.name)).toEqual(['Projects', 'Stage milestones', 'Root-cause delays', 'Major blockers', 'Pending decisions', 'Gate readiness', 'Meeting actions', 'Reviews 15-30 days']);
     expect(t[0].rows.length).toBe(s().projects.length);
     expect(t.every((x) => x.rows.every((r) => r.length === x.head.length))).toBe(true);
   });

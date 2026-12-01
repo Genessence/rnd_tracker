@@ -3,9 +3,10 @@ export const PERSONAS = [
   { id: 'p-mahender', label: 'R&D head', home: '/tower' },
   { id: 'p-satbir-singh', label: 'RAC team leader', home: '/team/rac' },
   { id: 'p-jatin-sharma', label: 'RAC engineer', home: '/my-day' },
-  { id: 'p-dhiraj-gupta', label: 'Electronics software lead', home: '/my-day' },
-  { id: 'p-dqa-lead', label: 'DQA approver (gates)', home: '/my-day' },
-  { id: 'p-management-lead', label: 'Management (view only)', home: '/tower' },
+  { id: 'p-dhiraj-gupta', label: 'Electronics software lead', home: '/team/electronics' },
+  { id: 'p-dqa-lead', label: 'DQA approver (gates)', home: '/approvals' },
+  { id: 'p-deepak-kumar', label: 'Lab lead (test slots)', home: '/labs' },
+  { id: 'p-management-lead', label: 'Management (view only)', home: '/portfolio' },
 ] as const;
 
 export const homeOf = (personId: string) => PERSONAS.find((p) => p.id === personId)?.home ?? '/tower';
