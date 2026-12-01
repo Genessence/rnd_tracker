@@ -1,27 +1,66 @@
-// #/team/:teamId: the team leader's page. Same building blocks as the deck's team page, live.
-import { ArrowRight, Ban, CalendarX, Gavel, Hourglass, UserX } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+// #/team/:teamId: the team lead's workspace (model teams) and the supporting R&D lead's workspace (support-rnd teams:
+// same page, incoming requests first). View and task filters live in the URL so navigation can deep-link:
+//   ?view=overview|tasks|workload|requests|approvals
+//   Team tasks: &win=overdue|today|week|month|all &project= &stage= &assignee= &status= &priority= &unassigned=1
+import { useEffect, useMemo, useRef } from 'react';
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, RagDot, StageRail, WaitingChip } from '../../design';
-import { isDueThisWeek, isOpen, isOverdue, isWaitingOnHead, personLoad } from '../../domain/metrics';
-import type { Task } from '../../domain/types';
-import { daysBetween, fmtLong, fmtShort, weekStart } from '../../lib/dates';
-import { blockerHeatmap, isRequestLive, selectExceptions, useKpis } from '../../store/selectors';
+import {
+  Badge, cx, DatePair, EmptyState, KpiStrip, KpiTile, Panel, PriorityBadge, SectionHeader, Select, StatusDot, table, Tabs, TabsContent,
+  TabsList, TabsTrigger, TASK_STATUS, WaitingChip,
+} from '../../design';
+import { PRIORITIES, PRIORITY_LABEL, STAGE_LABEL, type Person, type Priority, type StageCode, type TaskStatus } from '../../domain/types';
+import { inWindow, isItemOpen, isItemOverdue, itemsByTeam, WORK_STATUS_LABEL, type Window, type WorkItem } from '../../domain/workitems';
+import { isRequestOpen } from '../../domain/requests';
+import { fmtLong } from '../../lib/dates';
+import { shortTeam, useExceptions, useWorkItems } from '../../store/selectors';
 import { useStore } from '../../store/store';
+import { openWorkItem } from '../../store/ui';
 import { requestIdOf, unitLabel, waitingLabel } from '../myday/labels';
-import { AddTaskButton, NewProjectButton, useLeadTeam } from '../project/LeadActions';
+import { AddTaskButton, NewProjectButton, RaiseRequestButton, useLeadTeam } from '../project/LeadActions';
+import { ProjectList } from '../project/views/ProjectList';
+import { useProjectRows } from '../project/views/rows';
+import {
+  asView, filterTeamTasks, incomingRequests, leadIdsOf, needsAttention, NO_TASK_FILTER, teamLists, workloadRows,
+  type TaskFilter, type TeamView, type WorkloadRow,
+} from './model';
+import { Approvals, AssignSelect, Dependencies, IncomingRequests, NeedsAttention, RebalancePanel } from './panels';
 
-/** Shown to the team's own leader: start a project, give an engineer a task, raise a request to another department. */
-function TeamLeadBar({ teamId }: { teamId: string }) {
+const TASK_KEYS = ['win', 'project', 'stage', 'assignee', 'status', 'priority', 'unassigned'] as const;
+
+/** View + task filter in the URL. go() switches view and optionally replaces the task filter (KPI / drill-down). */
+function useTeamParams() {
+  const [params, setParams] = useSearchParams();
+  const view = asView(params.get('view'));
+  const filter: TaskFilter = useMemo(() => ({
+    win: (params.get('win') as Window) || NO_TASK_FILTER.win,
+    project: params.get('project') ?? '',
+    stage: (params.get('stage') as StageCode) ?? '',
+    assignee: params.get('assignee') ?? '',
+    status: (params.get('status') as TaskStatus) ?? '',
+    priority: (params.get('priority') as Priority) ?? '',
+    unassigned: params.get('unassigned') === '1',
+  }), [params]);
+  const patch = (p: Record<string, string>, reset = false) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (reset) for (const k of TASK_KEYS) next.delete(k);
+    for (const [k, v] of Object.entries(p)) { if (v) next.set(k, v); else next.delete(k); }
+    return next;
+  }, { replace: !('view' in p) });
+  const go = (v: TeamView, filterPatch?: Record<string, string>) => patch({ view: v === 'overview' ? '' : v, ...(filterPatch ?? {}) }, !!filterPatch);
+  return { view, filter, patch, go };
+}
+
+/** Shown to the team's own leads: give an engineer a task, raise a request, start a project. */
+function TeamLeadActions({ teamId }: { teamId: string }) {
   const lead = useLeadTeam(teamId);
   if (!lead) return null;
   return (
-    <div className="card mb-4 flex items-center gap-3 px-4 py-2.5">
-      <p className="mr-auto text-table text-ink-2"><b className="text-ink">Team leader actions.</b> Start a project's stage-gate workflow, or give a task to an engineer or another department.</p>
+    <>
+      <RaiseRequestButton teamId={lead} />
       <AddTaskButton teamId={lead} />
       <NewProjectButton teamId={lead} />
-    </div>
+    </>
   );
 }
 
@@ -29,368 +68,278 @@ export function TeamPage() {
   const { teamId = 'rac' } = useParams();
   const teams = useStore((s) => s.teams);
   const people = useStore((s) => s.people);
+  const projects = useStore((s) => s.projects);
+  const tasks = useStore((s) => s.tasks);
+  const requests = useStore((s) => s.requests);
+  const decisions = useStore((s) => s.decisions);
   const today = useStore((s) => s.demoToday);
+  const me = useStore((s) => s.people.find((p) => p.id === s.currentPersonId));
   const navigate = useNavigate();
+  const { view, filter, patch, go } = useTeamParams();
+  const allItems = useWorkItems();
+  const exceptions = useExceptions();
+  const projectRows = useProjectRows();
   const team = teams.find((t) => t.id === teamId);
-  if (!team) return <Navigate to="/team/rac" replace />;
+  // Picking a member opens their open-work panel below the workload table: bring it into view.
+  const pickScroll = useRef(false);
+  const rebalanceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!pickScroll.current || !filter.assignee) return;
+    pickScroll.current = false;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    rebalanceRef.current?.scrollIntoView?.({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+  }, [filter.assignee]);
+
+  const data = useMemo(() => {
+    if (!team) return null;
+    const items = itemsByTeam(allItems, team.id);
+    const leadIds = leadIdsOf(team, me);
+    const lists = teamLists({ projects, decisions }, team.id, items, exceptions, leadIds, today);
+    return {
+      items, lists,
+      queue: needsAttention({ projects, tasks, requests, decisions }, team.id, lists, exceptions, leadIds),
+      incoming: incomingRequests(requests, team.id),
+      workload: workloadRows(people, team.id, allItems, items, today),
+      members: people.filter((p) => p.teamId === team.id && p.role !== 'HEAD'),
+      rows: projectRows.filter((r) => r.p.teamId === team.id),
+      rowById: new Map(projectRows.map((r) => [r.p.id, r])),
+    };
+  }, [team, allItems, me, projects, tasks, requests, decisions, exceptions, people, projectRows, today]);
+
+  if (!team || !data) return <Navigate to="/team/rac" replace />;
+  const support = team.kind === 'support-rnd';
   const leader = people.find((p) => p.id === team.leaderId);
   const rdTeams = teams.filter((t) => t.kind === 'model' || t.kind === 'support-rnd');
+  const { lists } = data;
+  const incomingOpen = data.incoming.filter(isRequestOpen).length;
+
+  const incoming = (compact: boolean) => <IncomingRequests teamId={team.id} requests={data.incoming} items={allItems} rows={data.rowById} compact={compact} />;
+  const tasksPanel = (compact: boolean) => <TeamTasks items={data.items} members={data.members} filter={filter} patch={patch} today={today} compact={compact} />;
+  const portfolio = (
+    <section aria-label="Projects" className="min-w-0">
+      <SectionHeader title="Projects" count={data.rows.length} />
+      <ProjectList rows={data.rows} today={today} emptyText="No projects on this team." />
+    </section>
+  );
 
   return (
     <>
       <PageHeader
-        title={team.name}
-        subtitle={<>Led by {leader?.name ?? '—'} · live as of <span className="font-mono text-ink">{fmtLong(today)}</span></>}
+        title={shortTeam(team.name)}
+        subtitle={<>{leader?.name ?? 'No leader'} · {fmtLong(today)}</>}
         actions={
-          <label className="flex items-center gap-2 text-table text-ink-2">
-            Team
-            <select
-              value={teamId}
-              onChange={(e) => navigate(`/team/${e.target.value}`)}
-              className="h-8 rounded-input border border-line bg-surface px-2 text-[12px] text-ink"
-            >
-              {rdTeams.map((t) => <option key={t.id} value={t.id}>{unitLabel(teams, t.id)}</option>)}
-            </select>
-          </label>
+          <>
+            <TeamLeadActions teamId={team.id} />
+            {me?.teamId !== team.id && (
+              <Select fieldSize="sm" aria-label="Team" className="w-auto" value={team.id} onChange={(e) => navigate(`/team/${e.target.value}`)}>
+                {rdTeams.map((t) => <option key={t.id} value={t.id}>{unitLabel(teams, t.id)}</option>)}
+              </Select>
+            )}
+          </>
         }
       />
-      <TeamLeadBar teamId={teamId} />
-      <TeamActions teamId={teamId} />
-      <div className="mt-6 grid grid-cols-[minmax(0,1fr)_400px] gap-6">
-        <div className="flex min-w-0 flex-col gap-6">
-          <ProjectTable teamId={teamId} />
-          <TeamTodo teamId={teamId} />
-        </div>
-        <div className="flex flex-col gap-6">
-          <TeamLoad teamId={teamId} />
-          <WaitingOnOthers teamId={teamId} />
-          <GoesToHead teamId={teamId} />
-        </div>
-      </div>
+      <KpiStrip label="Team KPIs" className="mb-6">
+        {support && <KpiTile label="Incoming requests" value={incomingOpen} tone={incomingOpen ? 'wait' : 'default'} onClick={() => go('requests')} />}
+        <KpiTile label="Projects" value={lists.projects.length} onClick={() => navigate(`/projects?team=${team.id}`)} />
+        <KpiTile label="Overdue work" value={lists.overdue.length} tone={lists.overdue.length ? 'late' : 'default'} onClick={() => go('tasks', { win: 'overdue' })} />
+        <KpiTile label="Blocked work" value={lists.blocked.length} tone={lists.blocked.length ? 'risk' : 'default'} onClick={() => go('tasks', { win: 'all', status: 'BLOCKED' })} />
+        <KpiTile label="Pending approvals" value={lists.approvals.length} tone={lists.approvals.length ? 'risk' : 'default'} onClick={() => go('approvals')} />
+        <KpiTile label="Unassigned work" value={lists.unassigned.length} tone={lists.unassigned.length ? 'risk' : 'default'} onClick={() => go('tasks', { win: 'all', unassigned: '1' })} />
+      </KpiStrip>
+
+      <Tabs value={view} onValueChange={(v) => go(v as TeamView)}>
+        <TabsList label="Team views" className="mb-6">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="tasks">Tasks</TabsTrigger>
+          <TabsTrigger value="workload">Workload</TabsTrigger>
+          <TabsTrigger value="requests">Requests{incomingOpen > 0 && <span className="tabular-nums text-foreground-tertiary">{incomingOpen}</span>}</TabsTrigger>
+          <TabsTrigger value="approvals">Approvals{lists.approvals.length > 0 && <span className="tabular-nums text-foreground-tertiary">{lists.approvals.length}</span>}</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="flex flex-col gap-6">
+          {support && incoming(true)}
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
+            <div className="flex min-w-0 flex-col gap-6">
+              <NeedsAttention queue={data.queue} candidates={data.members} go={go} />
+              {portfolio}
+              {tasksPanel(true)}
+            </div>
+            <div className="grid min-w-0 gap-6 lg:grid-cols-2 xl:grid-cols-1">
+              <Workload compact rows={data.workload} onPick={(id) => go('tasks', { win: 'all', assignee: id })} />
+              <Dependencies teamId={team.id} />
+              <Approvals teamId={team.id} approvals={lists.approvals} />
+            </div>
+          </div>
+        </TabsContent>
+        <TabsContent value="tasks">{tasksPanel(false)}</TabsContent>
+        <TabsContent value="workload" className="flex flex-col gap-6">
+          <Workload rows={data.workload} selected={filter.assignee} onPick={(id) => { pickScroll.current = true; go('workload', { assignee: id }); }} />
+          <div ref={rebalanceRef} className="scroll-mt-4">
+            {(() => {
+              const person = data.members.find((p) => p.id === filter.assignee);
+              return person
+                ? <RebalancePanel person={person} members={data.members} items={allItems} onClose={() => go('workload', {})} />
+                : <div className="card"><EmptyState>Select a member to rebalance their work.</EmptyState></div>;
+            })()}
+          </div>
+        </TabsContent>
+        <TabsContent value="requests" className="flex flex-col gap-6">
+          {incoming(false)}
+          <Dependencies teamId={team.id} />
+        </TabsContent>
+        <TabsContent value="approvals"><Approvals teamId={team.id} approvals={lists.approvals} /></TabsContent>
+      </Tabs>
     </>
   );
 }
 
-// ---- Action cards: what needs doing on this team, one click to the list ------------------------------------
+// ---- Team tasks: every open work item of the team, by due window, with shared filters -------------------------------
 
-const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-function TeamActions({ teamId }: { teamId: string }) {
-  const s = useStore();
-  const team = s.teams.find((t) => t.id === teamId)!;
-  const leader = s.people.find((p) => p.id === team.leaderId);
-  const isMe = s.currentPersonId === team.leaderId;
-  const k = useKpis(teamId);
-  const routed = useMemo(() => selectExceptions(s).filter((e) => e.routedToId === team.leaderId).length, [s, team.leaderId]);
-  const toHead = s.decisions.filter((d) => d.teamId === teamId && d.status === 'PENDING').length
-    + s.tasks.filter((t) => t.teamId === teamId && isWaitingOnHead(t)).length;
-  return (
-    <section aria-label="Needs attention" className="grid grid-cols-4 gap-3">
-      <ActionCard n={routed} title={isMe ? 'Needs your input' : `Needs ${leader?.name.split(' ')[0] ?? 'the leader'}`} sub="Slips, stale and unacknowledged items" icon={Gavel} tone="accent" href={isMe ? '#/my-day' : undefined} />
-      <ActionCard n={k.overdue} title="Overdue" sub="Past forecast: close or move" icon={CalendarX} tone="late" onClick={() => jump('team-todo')} />
-      <ActionCard n={k.waiting} title="Waiting on other teams" sub="Chase the requests" icon={Ban} tone="wait" onClick={() => jump('team-waiting')} />
-      <ActionCard n={toHead} title="With R&D head" sub="Decisions and asks pending" icon={Hourglass} tone="risk" onClick={() => jump('team-head')} />
-    </section>
-  );
-}
-
-// ---- Projects ----------------------------------------------------------------------------------------------
-
-function ProjectTable({ teamId }: { teamId: string }) {
-  const navigate = useNavigate();
-  const allProjects = useStore((s) => s.projects);
-  const tasks = useStore((s) => s.tasks);
-  const people = useStore((s) => s.people);
-  const projects = useMemo(() => allProjects.filter((p) => p.teamId === teamId), [allProjects, teamId]);
-  const rows = useMemo(
-    () => projects.map((p) => {
-      const open = tasks.filter((t) => t.projectId === p.id && isOpen(t));
-      return { p, open: open.length, waiting: open.filter((t) => t.waitingOn && t.waitingOn.kind !== 'NOTE').length };
-    }),
-    [projects, tasks],
-  );
-  return (
-    <section className="card" aria-label="Projects">
-      <SectionHead title="Projects" count={projects.length} hint="Stage, next milestone and live task counts" />
-      <table className="w-full text-table">
-        <thead className="text-left text-[11px] uppercase tracking-wide text-ink-2">
-          <tr className="border-b border-line">
-            <th className="px-4 py-2 font-medium">Project</th>
-            <th className="px-2 py-2 font-medium">Stage</th>
-            <th className="px-2 py-2 font-medium">Next milestone</th>
-            <th className="px-2 py-2 text-right font-medium">Open</th>
-            <th className="px-2 py-2 text-right font-medium">Waiting</th>
-            <th className="px-4 py-2 font-medium">Owner</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ p, open, waiting }) => (
-            <tr key={p.id} onClick={() => navigate(`/projects/${p.id}`)} className="cursor-pointer border-b border-line last:border-0 hover:bg-canvas">
-              <td className="px-4 py-2.5">
-                <Link to={`/projects/${p.id}`} className="flex items-center gap-2 font-medium hover:text-accent">
-                  <RagDot rag={p.rag} />
-                  <span className="truncate">{p.name}</span>
-                </Link>
-                {p.note && <div className="mt-0.5 truncate pl-4 text-[11px] text-ink-2">{p.note}</div>}
-              </td>
-              <td className="px-2 py-2.5"><StageRail stage={p.stage} onHold={p.onHold} size="sm" /></td>
-              <td className="px-2 py-2.5">
-                {p.nextMilestone ? (
-                  <>
-                    <div>{p.nextMilestone}</div>
-                    {p.nextMilestoneDate && <div className="num text-[11px] text-ink-2">{fmtShort(p.nextMilestoneDate)}</div>}
-                  </>
-                ) : <span className="text-ink-2">—</span>}
-              </td>
-              <td className="num px-2 py-2.5 text-right">{open}</td>
-              <td className={cx('num px-2 py-2.5 text-right', waiting > 0 ? 'text-wait' : 'text-ink-2')}>{waiting}</td>
-              <td className="px-4 py-2.5 text-ink-2">{people.find((x) => x.id === p.ownerId)?.name ?? '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-// ---- Team to-do with tabs ----------------------------------------------------------------------------------
-
-type Tab = 'today' | 'week' | 'month' | 'all';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'today', label: 'Today' },
-  { id: 'week', label: 'This week' },
-  { id: 'month', label: 'This month' },
-  { id: 'all', label: 'All open' },
+const WINDOWS: { id: Window; label: string }[] = [
+  { id: 'overdue', label: 'Overdue' }, { id: 'today', label: 'Today' }, { id: 'week', label: 'This week' }, { id: 'month', label: 'This month' }, { id: 'all', label: 'All' },
 ];
 
-function TeamTodo({ teamId }: { teamId: string }) {
-  const allTasks = useStore((s) => s.tasks);
-  const today = useStore((s) => s.demoToday);
-  const people = useStore((s) => s.people);
+function TeamTasks({ items, members, filter: f, patch, today, compact }: {
+  items: WorkItem[]; members: Person[]; filter: TaskFilter; patch: (p: Record<string, string>) => void; today: string; compact: boolean;
+}) {
   const teams = useStore((s) => s.teams);
-  const projects = useStore((s) => s.projects);
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('today');
-  const monthEnd = today.slice(0, 8) + '31'; // string compare: any day of this month sorts <= "yyyy-MM-31"
-  const filters: Record<Tab, (t: Task) => boolean> = {
-    today: (t) => t.forecastDate <= today,
-    week: (t) => isDueThisWeek(t, today),
-    month: (t) => t.forecastDate >= today && t.forecastDate <= monthEnd,
-    all: () => true,
-  };
-  const open = useMemo(
-    () => allTasks.filter((t) => t.teamId === teamId && isOpen(t)).sort((a, b) => a.forecastDate.localeCompare(b.forecastDate)),
-    [allTasks, teamId],
-  );
-  const shown = open.filter(filters[tab]);
-  const name = (id: string) => people.find((p) => p.id === id)?.name ?? id;
+  const inScope = useMemo(() => filterTeamTasks(items, f, today, true), [items, f, today]);
+  const shown = inScope.filter((w) => inWindow(w, f.win, today));
+  const open = items.filter(isItemOpen);
+  const projects = [...new Map(open.filter((w) => w.projectId).map((w) => [w.projectId!, w.projectName ?? w.projectId!])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const stages = [...new Set(open.map((w) => w.stage).filter(Boolean) as StageCode[])];
+  const name = (id: string) => members.find((p) => p.id === id)?.name ?? id;
+  const active = TASK_KEYS.some((k) => k !== 'win' && !!f[k]);
 
   return (
-    <section id="team-todo" className="card scroll-mt-4" aria-label="Team to-do">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <div>
-          <h2 className="text-[15px] font-semibold">Team to-do</h2>
-          <p className="text-table text-ink-2">Every open item, nearest first. “Today” includes anything overdue.</p>
-        </div>
-        <div role="tablist" className="flex gap-1 rounded-input border border-line bg-canvas p-0.5">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={cx('rounded-[4px] px-2.5 py-1 text-[12px] font-medium', tab === t.id ? 'bg-surface text-accent shadow-[0_0_0_1px_var(--line)]' : 'text-ink-2 hover:text-ink')}
-            >
-              {t.label}<span className="num ml-1.5">{open.filter(filters[t.id]).length}</span>
-            </button>
+    <Panel title="Team tasks" count={shown.length} aria-label="Team tasks">
+      <Tabs value={f.win} onValueChange={(v) => patch({ win: v })}>
+        <TabsList label="Due window" className="px-4">
+          {WINDOWS.map((t) => (
+            <TabsTrigger key={t.id} value={t.id}>
+              {t.label}<span className="tabular-nums text-foreground-tertiary">{inScope.filter((w) => inWindow(w, t.id, today)).length}</span>
+            </TabsTrigger>
           ))}
+        </TabsList>
+        <div className="grid grid-cols-2 items-center gap-2 border-b border-border px-4 py-2 sm:flex sm:flex-wrap">
+          <Select fieldSize="sm" aria-label="Project" className="sm:w-auto sm:max-w-44" value={f.project} onChange={(e) => patch({ project: e.target.value })}>
+            <option value="">All projects</option>
+            <option value="none">No project</option>
+            {projects.map(([id, n]) => <option key={id} value={id}>{n}</option>)}
+          </Select>
+          <Select fieldSize="sm" aria-label="Stage" className="sm:w-auto" value={f.stage} onChange={(e) => patch({ stage: e.target.value })}>
+            <option value="">All stages</option>
+            {stages.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
+          </Select>
+          <Select fieldSize="sm" aria-label="Assignee" className="sm:w-auto sm:max-w-44" value={f.assignee} onChange={(e) => patch({ assignee: e.target.value })}>
+            <option value="">Anyone</option>
+            {members.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+          <Select fieldSize="sm" aria-label="Status" className="sm:w-auto" value={f.status} onChange={(e) => patch({ status: e.target.value })}>
+            <option value="">Any status</option>
+            {(['OPEN', 'IN_PROGRESS', 'BLOCKED'] as TaskStatus[]).map((s) => <option key={s} value={s}>{WORK_STATUS_LABEL[s]}</option>)}
+          </Select>
+          <Select fieldSize="sm" aria-label="Priority" className="sm:w-auto" value={f.priority} onChange={(e) => patch({ priority: e.target.value })}>
+            <option value="">Any priority</option>
+            {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
+          </Select>
+          <label className="flex items-center gap-1.5 text-table text-foreground-secondary">
+            <input type="checkbox" checked={f.unassigned} onChange={(e) => patch({ unassigned: e.target.checked ? '1' : '' })} className="accent-[var(--primary)]" />
+            Unassigned
+          </label>
+          {active && <button type="button" className="justify-self-start text-table text-foreground-secondary underline-offset-2 hover:underline" onClick={() => patch(Object.fromEntries(TASK_KEYS.filter((k) => k !== 'win').map((k) => [k, ''])))}>Clear filters</button>}
         </div>
-      </div>
-      <div className="max-h-[520px] overflow-y-auto">
-        <table className="w-full text-table">
-          <tbody>
-            {shown.length === 0 && <tr><td className="px-4 py-10 text-center text-ink-2">Nothing in this window.</td></tr>}
-            {shown.map((t) => {
-              const w = waitingLabel(teams, t.waitingOn);
-              const rid = requestIdOf(t.waitingOn);
-              const late = isOverdue(t, today);
+        <TabsContent value={f.win}>
+          {shown.length === 0 ? <EmptyState>No open work matches.</EmptyState> : (
+            <div className={cx(table.wrap, compact && 'max-h-[520px] overflow-y-auto')}>
+              <table className={table.table} aria-label="Team tasks">
+                <tbody className="[&>tr:last-child>td]:border-b-0">
+                  {shown.map((w) => {
+                    const wl = waitingLabel(teams, w.waitingOn);
+                    const rid = requestIdOf(w.waitingOn);
+                    const late = isItemOverdue(w, today);
+                    const dueToday = w.forecast === today;
+                    return (
+                      <tr key={w.key} onClick={() => openWorkItem(w.storeId)} className={cx(table.tr, 'cursor-pointer')}>
+                        <td className={cx(table.td, 'w-2 pr-0')}>
+                          <StatusDot tone={late ? 'danger' : dueToday ? 'warning' : 'neutral'} label={late ? 'Overdue' : dueToday ? 'Due today' : 'Upcoming'} />
+                        </td>
+                        <td className={cx(table.td, 'min-w-[220px]')}>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); openWorkItem(w.storeId); }} className="text-left font-medium hover:underline">{w.title}</button>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-foreground-secondary">
+                            <span>{w.projectName ?? (w.supportsRequestId ? 'Support work' : 'No project')}{w.stage && ` · ${STAGE_LABEL[w.stage]}`}</span>
+                            <PriorityBadge priority={w.priority} />
+                            {w.childOfActivity && <Badge title="Execution step of a plan activity: not counted as project scope">Sub-task</Badge>}
+                            {w.status !== 'OPEN' && <Badge tone={TASK_STATUS[w.status].tone}>{WORK_STATUS_LABEL[w.status]}</Badge>}
+                          </div>
+                        </td>
+                        <td className={table.td}>
+                          {wl && <WaitingChip className="max-w-[200px]" to={wl} onClick={rid ? () => navigate(`/requests?id=${rid}`) : undefined} />}
+                        </td>
+                        <td className={cx(table.td, 'whitespace-nowrap text-foreground-secondary')} onClick={(e) => w.ownerIds.length === 0 && e.stopPropagation()}>
+                          {w.ownerIds.length ? w.ownerIds.map(name).join(', ') : <AssignSelect w={w} candidates={members} />}
+                        </td>
+                        <td className={cx(table.td, 'whitespace-nowrap text-right')}><DatePair committed={w.committed} forecast={w.forecast} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </Panel>
+  );
+}
+
+// ---- Workload: S1 / M2 / L4 points against weekly capacity ---------------------------------------------------------
+
+function Workload({ rows, onPick, compact, selected }: { rows: WorkloadRow[]; onPick: (personId: string) => void; compact?: boolean; selected?: string }) {
+  const cap = useStore((s) => s.settings.r5WeeklyCapacity);
+  return (
+    <Panel title="Workload this week" aria-label="Workload">
+      <div className={table.wrap}>
+        <table className={table.table} aria-label="Workload">
+          <thead>
+            <tr>
+              <th className={table.th}>Member</th>
+              <th className={table.th} title={`Points due this week (S1 M2 L4) against ${cap}`}>Load</th>
+              <th className={cx(table.th, 'text-right')}>Open</th>
+              <th className={cx(table.th, 'text-right')}>Overdue</th>
+              <th className={cx(table.th, 'text-right')}>Blocked</th>
+            </tr>
+          </thead>
+          <tbody className="[&>tr:last-child>td]:border-b-0">
+            {rows.map(({ person: p, points, open, overdue, blocked, hasWork }) => {
+              const over = points > cap;
               return (
-                <tr key={t.id} className="border-b border-line last:border-0 hover:bg-canvas">
-                  <td className="w-2 py-2 pl-4">
-                    <span aria-hidden className={cx('block h-2 w-2 rounded-full', late ? 'bg-late' : t.forecastDate === today ? 'bg-risk' : 'bg-line')} />
+                <tr key={p.id} onClick={() => onPick(p.id)} className={cx(table.tr, 'cursor-pointer', selected === p.id && 'bg-surface-active')}>
+                  <td className={cx(table.td, compact ? 'max-w-[150px]' : 'max-w-[220px]')}>
+                    <button type="button" aria-pressed={selected !== undefined ? selected === p.id : undefined} onClick={(e) => { e.stopPropagation(); onPick(p.id); }} className="flex min-w-0 items-center gap-2 text-left hover:underline" title={selected !== undefined ? `Rebalance ${p.name}'s work` : `Show ${p.name}'s tasks`}>
+                      {!compact && <Avatar name={p.name} className="h-6 w-6 shrink-0" />}<span className="truncate font-medium">{p.name}</span>
+                    </button>
                   </td>
-                  <td className="px-3 py-2">
-                    <div className="font-medium">{t.title}</div>
-                    <div className="text-[11px] text-ink-2">
-                      {projects.find((p) => p.id === t.projectId)?.name ?? 'No project'}
-                      {late && <span className="ml-2 font-medium text-late">Overdue</span>}
-                    </div>
+                  <td className={cx(table.td, 'whitespace-nowrap')}>
+                    {hasWork ? (
+                      <span className="flex items-center gap-2" title={over ? 'Over weekly capacity' : undefined}>
+                        <span aria-hidden className={cx('h-1.5 shrink-0 overflow-hidden rounded-full bg-surface-active', compact ? 'w-10' : 'w-16')}>
+                          <span className={cx('block h-full', over ? 'bg-danger' : points > cap * 0.8 ? 'bg-warning' : 'bg-foreground-secondary')} style={{ width: `${Math.min(100, (points / cap) * 100)}%` }} />
+                        </span>
+                        <span className={cx('tabular-nums', over ? 'text-danger' : 'text-foreground-secondary')}>{points}/{cap}</span>
+                      </span>
+                    ) : <span className="text-foreground-secondary">No work logged</span>}
                   </td>
-                  <td className="px-2 py-2">
-                    {w && <WaitingChip className="max-w-[200px]" to={w} onClick={rid ? () => navigate(`/requests?id=${rid}`) : undefined} />}
-                  </td>
-                  <td className="whitespace-nowrap px-2 py-2 text-ink-2">{t.ownerIds.map(name).join(', ')}</td>
-                  <td className="whitespace-nowrap px-4 py-2 text-right"><DatePair committed={t.committedDate} forecast={t.forecastDate} /></td>
+                  <td className={cx(table.td, 'text-right tabular-nums')}>{open}</td>
+                  <td className={cx(table.td, 'text-right tabular-nums', overdue ? 'text-danger' : 'text-foreground-tertiary')}>{overdue}</td>
+                  <td className={cx(table.td, 'text-right tabular-nums', blocked ? 'text-warning' : 'text-foreground-tertiary')}>{blocked}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-    </section>
-  );
-}
-
-// ---- Team load ---------------------------------------------------------------------------------------------
-
-function TeamLoad({ teamId }: { teamId: string }) {
-  const allPeople = useStore((s) => s.people);
-  const tasks = useStore((s) => s.tasks);
-  const projects = useStore((s) => s.projects);
-  const today = useStore((s) => s.demoToday);
-  const cap = useStore((s) => s.settings.r5WeeklyCapacity);
-  const rows = useMemo(() => {
-    const ws = weekStart(today);
-    return allPeople
-      .filter((p) => p.teamId === teamId && p.role !== 'HEAD')
-      .map((p) => ({ p, load: personLoad(tasks, p.id, ws, projects), owns: tasks.some((t) => t.ownerIds.includes(p.id)) || projects.some((pr) => pr.plan?.some((a) => a.ownerId === p.id)) }))
-      .sort((a, b) => Number(b.owns) - Number(a.owns) || b.load - a.load);
-  }, [allPeople, tasks, projects, today, teamId]);
-  const none = rows.filter((r) => !r.owns).length;
-
-  return (
-    <section className="card" aria-label="Team load">
-      <SectionHead title="Team load this week" hint={`Load points vs capacity ${cap}`} />
-      <ul className="flex flex-col gap-2 px-4 py-3">
-        {rows.map(({ p, load, owns }) => {
-          const pct = Math.min(100, (load / (cap * 1.5)) * 100);
-          const over = load > cap;
-          return (
-            <li key={p.id} className="flex items-center gap-2.5">
-              <Avatar name={p.name} className={cx(!owns && 'bg-canvas text-ink-2')} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate text-[12px] font-medium">{p.name}</span>
-                  {owns
-                    ? <span className={cx('num text-[12px]', over ? 'text-late' : 'text-ink-2')}>{load}/{cap}</span>
-                    : <span className="text-[11px] text-ink-2">—</span>}
-                </div>
-                {owns ? (
-                  <div className="relative mt-1 h-1.5 rounded-full bg-canvas">
-                    <div className={cx('h-full rounded-full', over ? 'bg-late' : load > cap * 0.8 ? 'bg-risk' : 'bg-accent')} style={{ width: `${pct}%` }} />
-                    <div aria-hidden className="absolute -top-0.5 h-2.5 w-px bg-ink-2" style={{ left: `${(1 / 1.5) * 100}%` }} />
-                  </div>
-                ) : (
-                  <div className="mt-1 inline-flex items-center gap-1 rounded border border-dashed border-risk px-1.5 py-px text-[11px] font-medium text-risk">
-                    <UserX size={11} aria-hidden /> no tasks logged
-                  </div>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {none > 0 && (
-        <div className="border-t border-line bg-risk-soft px-4 py-2 text-table text-risk">
-          <span className="num font-medium">{none}</span> {none === 1 ? 'person has' : 'people have'} no tasks logged. Work you can't see can't be planned.
-        </div>
-      )}
-    </section>
-  );
-}
-
-// ---- Waiting on other teams --------------------------------------------------------------------------------
-
-function WaitingOnOthers({ teamId }: { teamId: string }) {
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const today = useStore((s) => s.demoToday);
-  const navigate = useNavigate();
-  const rows = useMemo(() => blockerHeatmap(requests, today, teamId), [requests, today, teamId]);
-  const live = useMemo(
-    () => requests.filter((r) => r.fromTeamId === teamId && isRequestLive(r)).sort((a, b) => a.raisedAt.localeCompare(b.raisedAt)),
-    [requests, teamId],
-  );
-  const max = Math.max(1, ...rows.map((r) => r.total));
-  return (
-    <section id="team-waiting" className="card scroll-mt-4" aria-label="Waiting on other teams">
-      <SectionHead title="Waiting on other teams" count={live.length} hint="Live requests this team raised, by receiver" />
-      <ul className="flex flex-col gap-1.5 px-4 py-3">
-        {rows.length === 0 && <li className="py-4 text-center text-ink-2">Nobody is holding this team up.</li>}
-        {rows.map((r) => (
-          <li key={r.toId}>
-            <button type="button" onClick={() => navigate(`/requests?to=${r.toId}`)} className="flex w-full items-center gap-2 text-left hover:text-wait">
-              <span className="w-24 shrink-0 truncate text-[12px] font-medium">{unitLabel(teams, r.toId)}</span>
-              <span className="h-2 flex-1 rounded-full bg-canvas">
-                <span className="block h-full rounded-full bg-wait" style={{ width: `${(r.total / max) * 100}%` }} />
-              </span>
-              <span className="num w-6 text-right text-[12px]">{r.total}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {live.length > 0 && (
-        <ul className="max-h-56 overflow-y-auto border-t border-line">
-          {live.slice(0, 8).map((r) => (
-            <li key={r.id} className="border-b border-line last:border-0">
-              <button type="button" onClick={() => navigate(`/requests?id=${r.id}`)} className="flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-canvas">
-                <WaitingChip to={unitLabel(teams, r.toId)} />
-                <span className="min-w-0 flex-1 truncate text-table">{r.title}</span>
-                <span className="num shrink-0 text-[11px] text-ink-2">{daysBetween(r.raisedAt, today)}d · {r.status.toLowerCase()}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-// ---- Goes to head ------------------------------------------------------------------------------------------
-
-function GoesToHead({ teamId }: { teamId: string }) {
-  const decisions = useStore((s) => s.decisions);
-  const tasks = useStore((s) => s.tasks);
-  const people = useStore((s) => s.people);
-  const items = useMemo(() => [
-    ...decisions.filter((d) => d.teamId === teamId).map((d) => ({ id: d.id, title: d.title, detail: d.ask, by: d.raisedById, status: d.status, outcome: d.outcome })),
-    ...tasks.filter((t) => t.teamId === teamId && isWaitingOnHead(t)).map((t) => ({ id: t.id, title: t.title, detail: 'Task waiting on the R&D head', by: t.ownerIds[0], status: 'PENDING' as const, outcome: undefined })),
-  ], [decisions, tasks, teamId]);
-  const pending = items.filter((i) => i.status === 'PENDING').length;
-  return (
-    <section id="team-head" className="card scroll-mt-4" aria-label="Goes to head">
-      <SectionHead title="Goes to head" count={pending} hint="Decisions and support asked of the R&D head" />
-      <ul>
-        {items.length === 0 && <li className="px-4 py-6 text-center text-ink-2">Nothing waiting on the head.</li>}
-        {items.map((i) => (
-          <li key={i.id} className="flex items-start gap-2.5 border-b border-line px-4 py-2.5 last:border-0">
-            <ArrowRight size={14} className={cx('mt-0.5 shrink-0', i.status === 'PENDING' ? 'text-accent' : 'text-ok')} aria-hidden />
-            <div className="min-w-0 flex-1">
-              <div className={cx('font-medium', i.status !== 'PENDING' && 'text-ink-2 line-through decoration-ink-2/40')}>{i.title}</div>
-              <div className="text-table text-ink-2">
-                {i.status === 'PENDING' ? i.detail : `${i.status === 'DECIDED' ? 'Decided' : 'Pushed back'}${i.outcome ? `: “${i.outcome}”` : ''}`}
-              </div>
-              <div className="mt-0.5 text-[11px] text-ink-2">Raised by {people.find((p) => p.id === i.by)?.name ?? '—'}</div>
-            </div>
-            <span className={cx('shrink-0 rounded px-1.5 py-px font-mono text-[10px] font-medium', i.status === 'PENDING' ? 'bg-accent-soft text-accent' : 'bg-ok-soft text-ok')}>
-              {i.status === 'PENDING' ? 'PENDING' : i.status === 'DECIDED' ? 'DECIDED' : 'PUSHED BACK'}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function SectionHead({ title, count, hint }: { title: string; count?: number; hint?: string }) {
-  return (
-    <div className="flex items-center justify-between border-b border-line px-4 py-3">
-      <div>
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        {hint && <p className="text-table text-ink-2">{hint}</p>}
-      </div>
-      {count !== undefined && <span className="num text-[20px] font-medium">{count}</span>}
-    </div>
+    </Panel>
   );
 }

@@ -11,7 +11,8 @@ npm install
 npm run dev        # http://localhost:5173
 npm run build      # type-check, then write static files to dist/
 npm run preview    # serve dist/ locally
-npm test           # Vitest: seed counts, rules engine, scheduler
+npm test           # Vitest unit tests
+npm run e2e        # Playwright
 ```
 
 ## Deploy
@@ -24,46 +25,42 @@ npm test           # Vitest: seed counts, rules engine, scheduler
 
 ## Personas
 
-Use the persona switcher in the top bar. Each persona opens on its own home screen.
+Use the persona switcher at the bottom of the sidebar. Each persona opens on its own home screen.
 
 | Persona | Role | Home |
 | --- | --- | --- |
 | Mahender Kumar | R&D head | Control Tower `#/tower` |
-| Satbir Singh | RAC team leader | Team page `#/team/rac` |
-| Jatin Sharma | RAC engineer | My Day `#/my-day` (phone frame toggle) |
-| Dhiraj Gupta | Electronics software lead | Requests `#/requests` |
-| DQA Lead | Department lead | Requests (Incoming) |
-| Sourcing Lead | Department lead | Requests (Incoming) |
+| Satbir Singh | RAC team leader | Team workspace `#/team/rac` |
+| Jatin Sharma | RAC engineer | My Day `#/my-day` |
+| Dhiraj Gupta | Electronics software lead | Team workspace `#/team/electronics` |
+| DQA Lead | DQA approver (gates) | Approvals `#/approvals` |
+| Deepak Kumar | Lab lead (test slots) | Labs `#/labs` |
+| Management | View only | Portfolio `#/portfolio` |
 
-The demo clock in the top bar (`+1 day`, `+1 week`, date picker, `Run 08:30`) drives all "today" logic. **Reset demo** restores the 13 Oct seed state.
+## Demonstration
 
-## Demo script (about 10 minutes)
+Open **Presenter** (the date button in the header):
+- **Load scenario…** lists five scenarios: Cross-department delay, Manufacturing stage gate, Shared model dependency, Resource and lab bottleneck, New product development. Loading asks for confirmation, replaces the demo data with the scenario's start, switches persona and opens the **Presenter guide**. Ticks in the guide come from the demo data, not from clicking Next.
+- **Demo clock**: set the date, +1 day, +1 week, Run 08:30.
+- **Reset demo…** restores the 13 Oct starting data (asks first; view preferences are kept).
+- Developer utilities: simulated outbox, My Day phone frame, styleguide, debug.
 
-Click **Demo script** in the top bar. The panel lists these steps, and each button sets the persona, the clock and the screen. Start from **Reset demo**; the steps build on each other.
+Scenario definitions: `src/app/scenarios.ts`. Demo data layer: `src/domain/demoData.ts`. Presenter script: `docs/collateral/CLIENT_DEMO_SCRIPT.md`.
 
-1. **Mahender, Control Tower, 13 Oct.** "These are your 13 Oct numbers": 206 open, 42 overdue, 91 waiting on other teams. The blocker heatmap shows Electronics holding the most.
-2. **Exceptions inbox.** Decide "K-series CFF development" with a one-line note. It disappears and shows under "Recently cleared · logged".
-3. **Satbir (RAC leader).** The team page has the same building blocks as his deck page, now live. Three people show "no tasks logged".
-4. **Jatin, phone frame on.** "MHI 15K3S: DV closure" (committed 16 Oct) shows `⟶ DQA` with req-001, not acknowledged. Flag "Hitachi WAC grill lock modification" as ⚑ Waiting on… → Plant PPC. That raises a request in Plant PPC's queue and emails its lead.
-5. **DQA Lead.** Open req-001 (5-day TAT), Acknowledge, Commit 15 Oct. Then, as Jatin, Accept.
-6. **Clock to Thu 15 Oct.** As DQA, use Move commitment to set Tue 20 Oct, reason "Waiting on another department", booked to Electronics. Jatin's DV closure forecast moves to 21 Oct on its own.
-7. **Clock to Fri 16 Oct.** On the MHI 2028 project plan, click Schedule meeting on the DV stage. Schedule & send invite shows the auto agenda and the Simulated Teams link. Then click Simulate: meeting ended, Draft MOM (one decision and three actions, each linked to its transcript line), and Publish MOM.
-8. **Outbox.** Show the MOM email, an 08:30 digest with Reply "Done", and the invite.
-9. **Clock to Tue 20 Oct.** The Electronics action is still open. As Jatin, use ↷ Move on DV closure: 2 Nov, "Waiting on another department" → Electronics. R2 puts it in Mahender's inbox with the trail: who moved which dates, and which meeting decided what.
-10. **Delay ledger** ("Since 13 Oct"). The lost days are booked to Electronics, not DQA. "Nobody made a phone call in this story."
+## Tests and collateral
 
-## Team leader workflow (start of a project)
-
-As **Satbir Singh (RAC team leader)**, the Team page and the Projects list show team-leader actions:
-- **New project** starts the stage-gate workflow: the R&D cycle template (CE → Proto → DV → PP → MP, 137 activities) is scheduled from the start date and assigned to the leader and the engineers picked. Engineers are emailed.
-- **Add task** gives an engineer a task (project, stage, due date, size). It appears on their My Day with an assignment email.
-- **Raise request** sends a request to another department or R&D team and assigns the engineer who follows it up; the engineer gets a linked task showing ⟶ that department. On the project Plan, each activity has **+ Task** and **Request**, and its owner can be reassigned.
+```bash
+npm test                                          # Vitest
+npm run e2e                                       # Playwright (builds and serves on :4173)
+npx playwright test -c playwright.collateral.config.ts tests/collateral/capture.spec.ts   # screenshot package
+npx playwright test -c playwright.collateral.config.ts tests/collateral/sweep.spec.ts     # 6-width overflow sweep
+```
 
 ## What is simulated
 
 Everything. This is a demo of the workflow, not a working system.
 
-- **All data.** People, projects, tasks, requests and decisions come from `seed/` (from the 13 Oct deck), plus deterministic filler so the counts match the deck. Email addresses are fake (`*.demo@example.com`).
+- **All data.** People, projects, tasks, requests and decisions come from `seed/` (from the 13 Oct deck), plus deterministic filler so the counts match the deck. A labelled demo layer (`src/domain/demoData.ts`) adds illustrative schedules to ten projects and scenario records (tagged "Demo" / "Demo scenario"); these are not Amber-approved schedules. Email addresses are fake (`*.demo@example.com`).
 - **Microsoft Teams.** Join links are fake (`https://teams.microsoft.com/l/meetup-join/DEMO-…`); no meeting is created.
 - **Outlook.** Every email lands in the in-app Outbox only. Nothing is sent. Replies are buttons inside the Outbox.
 - **Meeting transcript.** "Simulate: meeting ended" loads the fixed sample `seed/demo-meeting-transcript.vtt`. The MOM is drafted by simple rules, not by AI.

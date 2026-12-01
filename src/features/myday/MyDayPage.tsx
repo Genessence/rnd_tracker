@@ -1,83 +1,102 @@
-// #/my-day: an engineer's whole update in three taps. ✓ Done · ↷ Move forecast (reason required) · ⚑ Waiting on…
+// #/my-day: one person's work. Views Today / This week / All; groups and their precedence live in ./groups.ts.
+// Each row: one-click completion, one contextual action, the rest in an overflow menu; details in the shared drawer.
 // `?phone=1` renders it inside a 390 px device frame for presenting on a laptop.
-import { CalendarCheck, CalendarDays, CalendarX, Check, CornerUpRight, Flag, Gavel, Inbox, Mail, MessageSquarePlus, Plus, Smartphone, Undo2, X } from 'lucide-react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { Check, Mail, MessageSquarePlus, MoreHorizontal, Smartphone, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { Avatar, PageHeader } from '../../app/Shell';
-import { ActionCard, cx, DatePair, WaitingChip } from '../../design';
-import { isDueThisWeek, isOverdue } from '../../domain/metrics';
-import { ASK_LABEL, type AskKind, type Task, type WaitingOn } from '../../domain/types';
+import {
+  Badge, button, cx, DatePair, Dialog, EmptyState, Field, IconButton, Input, Panel, PriorityBadge, RagDot, Segmented, Select,
+  StatusBadge, TASK_STATUS, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, WaitingChip,
+} from '../../design';
+import { canSeeProject, check, type Permission } from '../../domain/access';
+import { stageLabel } from '../../domain/gate';
+import { isRequestOpen, requestPhase } from '../../domain/requests';
+import { findWorkItem, isItemOverdue, itemsByOwner, transitions, WORK_STATUS_LABEL, type WorkItem } from '../../domain/workitems';
+import { ASK_LABEL, STAGE_LABEL, type AskKind, type WaitingOn } from '../../domain/types';
 import { addDays, daysBetween, fmtDay, fmtLong, fmtShort } from '../../lib/dates';
-import { headId } from '../../domain/rules';
-import { isRequestLive, selectExceptions, selectMyActivities, selectMyTasks } from '../../store/selectors';
+import { dateChangeApprover, headId } from '../../domain/rules';
+import { isRequestLive, selectExceptions, useHealthMap, useWorkItems } from '../../store/selectors';
+import { openWorkItem } from '../../store/ui';
 import { useStore } from '../../store/store';
+import { toast } from '../../store/toast';
+import { RaiseRequestForm } from '../project/LeadActions';
 import { ExceptionRow } from '../tower/TowerPage';
-import { requestIdOf, unitLabel, waitingLabel } from './labels';
+import { commitmentText, dependencyOf, GROUP_LABEL, GROUP_ORDER, groupMyDay, type MyDayView } from './groups';
+import { requestIdOf, unitLabel } from './labels';
 
-interface Flash { lines: ReactNode[]; link?: { to: string; label: string }; undo?: () => void }
+/** Multi-line confirmation with a follow-up link (move / waiting on). Simple confirmations use the global toast. */
+interface Flash { lines: ReactNode[]; link?: { to: string; label: string } }
 
 export function MyDayPage() {
   const [params, setParams] = useSearchParams();
   const phone = params.get('phone') === '1';
-  const me = useStore((s) => s.people.find((p) => p.id === s.currentPersonId));
-  const teams = useStore((s) => s.teams);
   const today = useStore((s) => s.demoToday);
+  const isHead = useStore((s) => s.people.find((p) => p.id === s.currentPersonId)?.role === 'HEAD');
+  const [ask, setAsk] = useState(false);
 
   return (
     <>
       <PageHeader
         title="My Day"
-        subtitle={<>{me?.name} · {unitLabel(teams, me?.teamId ?? '')} · <span className="font-mono text-ink">{fmtLong(today)}</span></>}
+        subtitle={fmtLong(today)}
         actions={
-          <button
-            type="button"
-            aria-pressed={phone}
-            onClick={() => setParams(phone ? {} : { phone: '1' }, { replace: true })}
-            className={cx(
-              'inline-flex h-8 items-center gap-1.5 rounded-input border px-2.5 text-[12px] font-medium',
-              phone ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink hover:border-accent hover:text-accent',
+          <>
+            {!isHead && (
+              <button type="button" onClick={() => setAsk(true)} className={button('secondary')}>
+                <MessageSquarePlus size={14} aria-hidden /> Ask R&amp;D head
+              </button>
             )}
-          >
-            <Smartphone size={14} aria-hidden /> Phone frame {phone ? 'on' : 'off'}
-          </button>
+            {phone && ( // the phone frame is opened from the presenter menu; only its exit lives here
+              <button type="button" onClick={() => setParams({}, { replace: true })} className={button('secondary')}>
+                <Smartphone size={14} aria-hidden /> Exit phone frame
+              </button>
+            )}
+          </>
         }
       />
-      <div className={cx('grid gap-6', phone ? 'grid-cols-[430px_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_380px]')}>
+      <div className={cx('grid gap-6', phone ? 'xl:grid-cols-[430px_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,1fr)_360px]')}>
         {phone ? (
-          <div className="mx-auto w-[414px] rounded-[44px] border border-ink bg-ink p-3">
-            <div className="relative h-[800px] w-[390px] overflow-hidden rounded-[34px] bg-canvas">
-              <div aria-hidden className="absolute left-1/2 top-2 z-30 h-6 w-28 -translate-x-1/2 rounded-full bg-ink" />
-              <MyDayApp phone />
+          <div className="min-w-0 overflow-x-auto">
+            <div className="mx-auto w-[414px] rounded-[44px] border border-foreground bg-foreground p-3">
+              <div className="relative h-[800px] w-[390px] overflow-hidden rounded-[34px] bg-background-secondary">
+                <div aria-hidden className="absolute left-1/2 top-2 z-30 h-6 w-28 -translate-x-1/2 rounded-full bg-foreground" />
+                <MyWork phone />
+              </div>
             </div>
           </div>
         ) : (
-          <div className="relative min-w-0"><MyDayApp phone={false} /></div>
+          <div className="relative min-w-0"><MyWork phone={false} /></div>
         )}
-        <SidePanel />
+        <aside className="flex min-w-0 flex-col gap-6">
+          <MyRequests />
+          <MyProjects />
+        </aside>
       </div>
+      <Dialog open={ask} onOpenChange={setAsk} title="Ask R&D head" size="sm">
+        {ask && <AskForm onDone={() => setAsk(false)} />}
+      </Dialog>
     </>
   );
 }
 
-// ---- The app itself (same component in the phone frame and on desktop) -----------------------------------
+// ---- My work ------------------------------------------------------------------------------------------------
 
-function MyDayApp({ phone }: { phone: boolean }) {
+type Sheet = { kind: 'move' | 'commit' | 'wait' | 'request'; item: WorkItem };
+const VIEWS: { value: MyDayView; label: string }[] = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This week' }, { value: 'all', label: 'All' }];
+const EMPTY: Record<MyDayView, string> = { today: 'No work due today.', week: 'No work due this week.', all: 'No open work.' };
+
+function MyWork({ phone }: { phone: boolean }) {
   const s = useStore();
-  const { tasks, projects, requests, demoToday: today, currentPersonId } = s;
-  const mine = useMemo(
-    () => [...selectMyTasks(useStore.getState(), currentPersonId), ...selectMyActivities(useStore.getState(), currentPersonId)]
-      .sort((a, b) => a.forecastDate.localeCompare(b.forecastDate)),
-    [tasks, projects, requests, currentPersonId], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  const doneToday = [...tasks, ...selectMyActivities(s, currentPersonId, true)]
-    .filter((t) => t.status === 'DONE' && t.doneDate === today && t.ownerIds.includes(currentPersonId));
-  const groups: { id: string; label: string; tone: string; items: Task[] }[] = [
-    { id: 'overdue', label: 'Overdue', tone: 'text-late', items: mine.filter((t) => isOverdue(t, today)) },
-    { id: 'today', label: 'Today', tone: 'text-ink', items: mine.filter((t) => t.forecastDate === today) },
-    { id: 'week', label: 'This week', tone: 'text-ink', items: mine.filter((t) => isDueThisWeek(t, today) && t.forecastDate > today) },
-    { id: 'later', label: 'Later', tone: 'text-ink-2', items: mine.filter((t) => t.forecastDate > today && !isDueThisWeek(t, today)) },
-  ];
-  const [sheet, setSheet] = useState<{ kind: 'move' | 'wait'; task: Task } | { kind: 'ask'; task?: Task } | null>(null);
+  const { requests, demoToday: today, currentPersonId } = s;
+  const items = useWorkItems();
+  const [view, setView] = useState<MyDayView>('all'); // All by default: the groups already put blocked, overdue and today first
+  const owned = useMemo(() => itemsByOwner(items, currentPersonId), [items, currentPersonId]);
+  const groups = useMemo(() => groupMyDay(owned, today, view), [owned, today, view]);
+  const shown = GROUP_ORDER.filter((g) => groups[g].length);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [flash, setFlash] = useState<Flash | null>(null);
   useEffect(() => {
     if (!flash) return;
@@ -85,188 +104,205 @@ function MyDayApp({ phone }: { phone: boolean }) {
     return () => clearTimeout(t);
   }, [flash]);
 
-  const done = (t: Task) => {
-    s.completeTask(t.id);
-    setFlash({
-      lines: [<><b>Done:</b> {t.title}</>, 'Logged; your team leader sees it on the team page now.'],
-      undo: () => { useStore.getState().updateTask(t.id, { status: t.status }); setFlash(null); },
-    });
-  };
-
   const me = s.people.find((p) => p.id === currentPersonId);
   // Team/department leads: requests to their team are their to-do (acknowledge, commit a date, deliver).
   const myTeam = s.teams.find((x) => x.leaderId === currentPersonId);
   const incoming = useMemo(() => (myTeam ? requests.filter((r) => r.toId === myTeam.id && isRequestLive(r)) : [])
     .sort((a, b) => Number(b.status === 'OPEN') - Number(a.status === 'OPEN') || (a.committedDate ?? a.requestedDate ?? '9').localeCompare(b.committedDate ?? b.requestedDate ?? '9')),
   [requests, myTeam]);
-  // Exceptions the rules engine routed to me (the head's decisions, a leader's slips): same actions as the Tower.
+  // Decisions the rules engine routed to me (a lead's date approvals, a co-approver's gate step): same rows as the Tower.
   const routed = useMemo(() => selectExceptions(s).filter((e) => e.routedToId === currentPersonId).sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.since.localeCompare(b.since)),
     [s, currentPersonId]);
   const person = (id: string) => s.people.find((p) => p.id === id)?.name ?? id;
-  const counts = [
-    ...(routed.length ? [{ id: 'input', label: 'Needs your input', sub: 'Decide, approve, accept or push back', n: routed.length, tone: 'accent' as const, icon: Gavel }] : []),
-    ...(incoming.length ? [{ id: 'req', label: 'Requests to your team', sub: `${incoming.filter((r) => r.status === 'OPEN').length} to acknowledge`, n: incoming.length, tone: 'wait' as const, icon: Inbox }] : []),
-    { id: 'overdue', label: 'Overdue', sub: 'Close it or move the date', n: groups[0].items.length, tone: 'late' as const, icon: CalendarX },
-    { id: 'today', label: 'Due today', sub: 'On your plate today', n: groups[1].items.length, tone: 'accent' as const, icon: CalendarCheck },
-    { id: 'week', label: 'This week', sub: 'Coming up', n: groups[2].items.length, tone: 'ok' as const, icon: CalendarDays },
-  ].slice(0, 3);
+  const closeWith = (f: Flash) => { setSheet(null); setFlash(f); };
 
   return (
     <div className={cx('flex flex-col', phone && 'h-full')}>
       {phone && (
-        <div className="flex items-center gap-2.5 border-b border-line bg-surface px-4 pb-3 pt-10">
+        <div className="flex items-center gap-3 border-b border-border bg-surface px-4 pb-3 pt-10">
           <Avatar name={me?.name ?? '?'} />
-          <div className="leading-tight">
-            <div className="text-[14px] font-semibold">My Day</div>
-            <div className="font-mono text-[11px] text-ink-2">{fmtDay(today)}</div>
+          <div>
+            <div className="text-panel text-foreground">My Day</div>
+            <div className="text-meta text-foreground-secondary">{fmtDay(today)}</div>
           </div>
         </div>
       )}
-      <div className={cx('flex flex-col gap-4', phone ? 'flex-1 overflow-y-auto px-3 pb-24 pt-3' : '')}>
-        <div className={cx('grid grid-cols-3 gap-2')}>
-          {counts.map((g) => (
-            <ActionCard key={g.id} compact={phone} n={g.n} title={g.label} sub={g.sub} icon={g.icon} tone={g.tone}
-              onClick={() => document.getElementById(`mdg-${g.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
-          ))}
+      <div className={cx('flex flex-col gap-6', phone ? 'flex-1 overflow-y-auto px-3 pb-24 pt-3' : '')}>
+        <div className={cx('flex flex-wrap items-center gap-3', phone && 'flex-col items-stretch')}>
+          <Segmented label="View" value={view} options={VIEWS} onChange={setView} className={phone ? 'self-start' : undefined} />
+          <QuickAdd />
         </div>
-        <QuickAdd onAdded={(title, date) => setFlash({ lines: [<><b>Added:</b> {title}</>, `Forecast ${fmtShort(date)}. Shows on your team's to-do.`] })} />
-        {me?.role !== 'HEAD' && (
-          <button type="button" onClick={() => setSheet({ kind: 'ask' })}
-            className="card flex items-center justify-center gap-2 border-dashed px-3 py-2.5 text-[13px] font-medium text-accent hover:border-accent">
-            <MessageSquarePlus size={15} aria-hidden /> {phone ? 'Ask R&D head' : 'Ask R&D head: decision, input, approval, date extension or people'}
-          </button>
-        )}
         {routed.length > 0 && (
-          <section id="mdg-input" aria-label="Needs your input" className="card scroll-mt-4 border-l-4 border-l-accent">
-            <h2 className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-accent">
-              Needs your input<span className="num rounded bg-accent-soft px-1.5 font-normal">{routed.length}</span>
-            </h2>
+          <Panel id="mdg-input" title="Needs your input" count={routed.length}>
             <ul>
               {routed.map((e) => (
                 <ExceptionRow key={e.id} compact={phone} ex={e} person={person} team={unitLabel(s.teams, e.teamId)} raisedBy={s.decisions.find((d) => d.id === e.entityId)?.raisedById} />
               ))}
             </ul>
-          </section>
+          </Panel>
         )}
         {incoming.length > 0 && (
-          <section id="mdg-req" aria-label="Requests to your team" className="scroll-mt-4">
-            <h2 className="mb-2 flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wide text-wait">
-              Requests to {unitLabel(s.teams, myTeam!.id)}<span className="num rounded bg-surface px-1.5 font-normal text-ink-2">{incoming.length}</span>
-            </h2>
-            <ul className="flex flex-col gap-2">
+          <Panel id="mdg-req" title={`Requests to ${unitLabel(s.teams, myTeam!.id)}`} count={incoming.length}>
+            <ul>
               {incoming.map((r) => {
                 const due = r.committedDate ?? r.requestedDate;
                 const late = !!due && due < today;
                 return (
-                  <li key={r.id}>
-                    <Link to={`/requests?id=${r.id}`} className={cx('card flex items-start justify-between gap-3 px-3 py-2.5 hover:border-accent', late && 'border-l-[3px] border-l-late')}>
+                  <li key={r.id} className="border-b border-border last:border-0">
+                    <Link to={`/requests?id=${r.id}`} className="flex items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-surface-hover">
                       <span className="min-w-0">
-                        <span className="block text-[14px] font-medium leading-snug">{r.title}</span>
-                        <span className="block truncate text-[11px] text-ink-2">from {unitLabel(s.teams, r.fromTeamId)} · <span className="font-mono">{r.id}</span></span>
+                        <span className="block text-table font-medium">{r.title}</span>
+                        <span className="block truncate text-meta text-foreground-secondary">from {unitLabel(s.teams, r.fromTeamId)} · <span className="font-mono">{r.id}</span></span>
                       </span>
-                      <span className="flex shrink-0 flex-col items-end gap-0.5 text-[11px]">
-                        <span className={cx('rounded px-1.5 py-px font-medium', r.status === 'OPEN' ? 'bg-wait-soft text-wait' : 'bg-canvas text-ink-2')}>
-                          {r.status === 'OPEN' ? 'Acknowledge' : r.committedDate ? 'Committed' : r.status[0] + r.status.slice(1).toLowerCase().replace('_', ' ')}
-                        </span>
-                        {due && <span className={cx('font-mono', late ? 'text-late' : 'text-ink-2')}>{r.committedDate ? '' : 'needed '}{fmtShort(due)}</span>}
+                      <span className="flex shrink-0 flex-col items-end gap-1 text-meta">
+                        <StatusBadge kind="phase" status={requestPhase(r)} />
+                        {due && (
+                          <span className={cx('tabular-nums', late ? 'text-danger' : 'text-foreground-secondary')}>
+                            {r.committedDate ? '' : 'needed '}{fmtShort(due)}{late && ' · overdue'}
+                          </span>
+                        )}
                       </span>
                     </Link>
                   </li>
                 );
               })}
             </ul>
-          </section>
+          </Panel>
         )}
-        {mine.length === 0 && incoming.length === 0 && routed.length === 0 && (
-          <div className="card px-4 py-10 text-center text-ink-2">No open tasks for you. Switch to Jatin Sharma to see an engineer's day.</div>
-        )}
-        {groups.filter((g) => g.items.length).map((g) => (
-          <section key={g.id} id={`mdg-${g.id}`} aria-label={g.label} className="scroll-mt-4">
-            <h2 className={cx('mb-2 flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wide', g.tone)}>
-              {g.label}<span className="num rounded bg-surface px-1.5 font-normal text-ink-2">{g.items.length}</span>
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {g.items.map((t) => (
-                <TaskCard key={t.id} task={t} phone={phone} onDone={() => done(t)} onMove={() => setSheet({ kind: 'move', task: t })} onWait={t.id.includes(':') ? undefined : () => setSheet({ kind: 'wait', task: t })} />
-              ))}
+        {shown.length === 0 && <div className="card"><EmptyState>{EMPTY[view]}</EmptyState></div>}
+        {shown.map((g) => (
+          <Panel key={g} id={`mdg-${g}`} aria-label={GROUP_LABEL[g]} title={GROUP_LABEL[g]} count={groups[g].length}>
+            <ul>
+              {groups[g].map((w) => <ItemRow key={w.key} item={w} phone={phone} onSheet={(kind) => setSheet({ kind, item: w })} />)}
             </ul>
-          </section>
+          </Panel>
         ))}
-        {doneToday.length > 0 && (
-          <section aria-label="Done today">
-            <h2 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-ok">Done today <span className="num font-normal">{doneToday.length}</span></h2>
-            <ul className="flex flex-col gap-1">
-              {doneToday.map((t) => (
-                <li key={t.id} className="flex items-center gap-2 rounded-input border border-line bg-surface px-3 py-2 text-table text-ink-2">
-                  <Check size={14} className="text-ok" aria-hidden /><span className="line-through">{t.title}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </div>
-      {sheet?.kind === 'ask' && (
-        <Sheet phone={phone} title="Ask R&D head" onClose={() => setSheet(null)}>
-          <AskForm task={sheet.task} onDone={(f) => { setSheet(null); setFlash(f); }} />
-        </Sheet>
+      {sheet?.kind === 'commit' && (
+        <Dialog open onOpenChange={(o) => !o && setSheet(null)} title="Change commitment" size="sm">
+          <AskForm item={sheet.item} kind="DATE_EXTENSION" onDone={() => setSheet(null)} />
+        </Dialog>
       )}
-      {sheet?.kind === 'move' && <MoveSheet phone={phone} task={sheet.task} onClose={() => setSheet(null)} onDone={(f) => { setSheet(null); setFlash(f); }} />}
-      {sheet?.kind === 'wait' && <WaitSheet phone={phone} task={sheet.task} onClose={() => setSheet(null)} onDone={(f) => { setSheet(null); setFlash(f); }} />}
-      {flash && <Toast phone={phone} flash={flash} onClose={() => setFlash(null)} />}
+      {sheet?.kind === 'move' && <MoveSheet item={sheet.item} onClose={() => setSheet(null)} onDone={closeWith} />}
+      {sheet?.kind === 'wait' && <WaitSheet item={sheet.item} onClose={() => setSheet(null)} onDone={closeWith} />}
+      {sheet?.kind === 'request' && (
+        <RaiseRequestForm itemId={sheet.item.storeId} projectId={sheet.item.projectId ?? undefined} stage={sheet.item.stage ?? undefined}
+          teamId={sheet.item.teamId} title={sheet.item.title} onDone={() => setSheet(null)} />
+      )}
+      {flash && <Notice phone={phone} flash={flash} onClose={() => setFlash(null)} />}
     </div>
   );
 }
 
-function TaskCard({ task: t, phone, onDone, onMove, onWait }: { task: Task; phone: boolean; onDone: () => void; onMove: () => void; onWait?: () => void }) {
+/** Permission verdicts for one item, from the same check() the store actions use. */
+function usePermits(w: WorkItem) {
+  return useStore(useShallow((s) => {
+    const v = (a: Permission) => check(s, s.currentPersonId, a, { item: w });
+    return { complete: v('completeWorkItem'), update: v('updateWorkItem'), move: v('moveForecast'), commit: v('requestCommitmentChange') };
+  }));
+}
+
+const menuItem = 'flex h-8 cursor-default select-none items-center rounded-input px-2 text-table text-foreground outline-none data-[disabled]:text-foreground-tertiary data-[highlighted]:bg-surface-hover';
+
+function ItemRow({ item: w, phone, onSheet }: { item: WorkItem; phone: boolean; onSheet: (k: Sheet['kind']) => void }) {
   const teams = useStore((s) => s.teams);
-  const project = useStore((s) => s.projects.find((p) => p.id === t.projectId));
   const today = useStore((s) => s.demoToday);
+  const requests = useStore((s) => s.requests);
+  const dateChanges = useStore((s) => s.dateChanges);
   const navigate = useNavigate();
-  const w = waitingLabel(teams, t.waitingOn);
-  const rid = requestIdOf(t.waitingOn);
-  const req = useStore((s) => s.requests.find((r) => r.id === rid));
-  const late = isOverdue(t, today);
-  const act = 'flex flex-1 items-center justify-center gap-1.5 rounded-input border py-2 text-[12px] font-medium';
+  const p = usePermits(w);
+  const done = w.status === 'DONE';
+  const late = isItemOverdue(w, today);
+  const dep = dependencyOf(w, requests, teams, dateChanges);
+  const tr = transitions(w, requests);
+  const completion = tr.find((x) => x.to === 'DONE');
+  const resume = tr.find((x) => x.label === 'Resume');
+  const completeWhy = done ? (p.complete.ok ? '' : p.complete.reason) : !p.complete.ok ? p.complete.reason : !completion?.allowed ? (completion?.reason ?? 'Not allowed') : '';
+  const titleId = `mdt-${w.key}`;
+
+  const now = () => findWorkItem(useStore.getState(), w.storeId)?.status;
+  const toggle = () => {
+    const st = useStore.getState();
+    if (done) { if (st.reopenWorkItem(w.storeId, 'IN_PROGRESS')) toast(`Reopened: ${w.title}`); return; }
+    st.completeTask(w.storeId);
+    if (now() !== 'DONE') return; // refused: no success toast
+    toast(`Done: ${w.title}`, { undo: () => useStore.getState().reopenWorkItem(w.storeId, w.status) });
+  };
+  const setStatus = (to: 'IN_PROGRESS', label: string) => {
+    useStore.getState().updateTask(w.storeId, { status: to });
+    if (now() === to) toast(`${label}: ${w.title}`);
+  };
+
+  // One contextual action. Completion has its own control, so it is never repeated here.
+  const primary: { label: string; run: () => void; why?: string } | null = done ? null
+    : dep ? (resume?.allowed && w.status === 'BLOCKED' ? { label: 'Resume', run: () => setStatus('IN_PROGRESS', 'In progress'), why: p.update.ok ? undefined : p.update.reason }
+      : dep.request ? { label: 'Open request', run: () => navigate(`/requests?id=${dep.request!.id}`) } : null)
+    : late ? { label: 'Move forecast', run: () => onSheet('move'), why: p.move.ok ? undefined : p.move.reason }
+    : w.status === 'OPEN' ? { label: 'Start', run: () => setStatus('IN_PROGRESS', 'In progress'), why: p.update.ok ? undefined : p.update.reason }
+    : null;
+
+  const menu: { label: string; run: () => void; why?: string; hide?: boolean }[] = [
+    { label: 'Move forecast', run: () => onSheet('move'), why: p.move.ok ? undefined : p.move.reason, hide: done || primary?.label === 'Move forecast' },
+    { label: 'Change commitment', run: () => onSheet('commit'), why: p.commit.ok ? undefined : p.commit.reason, hide: done },
+    { label: 'Raise blocker', run: () => onSheet('request'), why: p.update.ok ? undefined : p.update.reason, hide: done },
+    { label: 'Waiting on…', run: () => onSheet('wait'), why: p.update.ok ? undefined : p.update.reason, hide: done || w.source !== 'task' },
+    { label: 'Open details', run: () => openWorkItem(w.storeId) },
+  ];
+
   return (
-    <li className={cx('card overflow-hidden', late && 'border-l-[3px] border-l-late')}>
-      <div className={cx('flex gap-3 px-3 pt-3', phone ? 'flex-col gap-1.5' : 'items-start justify-between')}>
-        <div className="min-w-0">
-          <div className="text-[14px] font-medium leading-snug">{t.title}</div>
-          <div className="mt-0.5 truncate text-[11px] text-ink-2">{project?.name ?? 'No project'}{t.id.includes(':') && <> · <span className="font-medium">plan activity · {t.stage === 'PROTO' ? 'Proto' : t.stage}</span></>}</div>
+    <li className={cx('flex gap-3 border-b border-border px-4 py-3 last:border-0', done && 'bg-background-secondary')}>
+      <button type="button" onClick={toggle} disabled={!!completeWhy} title={completeWhy || (done ? 'Reopen' : 'Complete')}
+        aria-label={done ? 'Reopen' : 'Complete'} aria-describedby={titleId}
+        className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+          done ? 'border-success bg-success text-primary-foreground' : 'border-border-strong text-transparent hover:border-foreground hover:text-foreground-tertiary')}>
+        <Check size={14} aria-hidden />
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className={cx('flex gap-x-3 gap-y-1', phone ? 'flex-col' : 'flex-col md:flex-row md:items-start md:justify-between')}>
+          <div className="min-w-0">
+            <button id={titleId} type="button" onClick={() => openWorkItem(w.storeId)}
+              className={cx('text-left text-table font-medium hover:underline', done && 'text-foreground-secondary line-through')}>{w.title}</button>
+            <div className="truncate text-meta text-foreground-secondary">
+              {w.projectName ?? 'No project'}{w.stage && <> · {STAGE_LABEL[w.stage]}</>}{w.childOfActivity && <> · Sub-task</>}
+            </div>
+          </div>
+          <div className={cx('flex shrink-0 flex-wrap items-center gap-2', !phone && 'md:justify-end')}>
+            <PriorityBadge priority={w.priority} />
+            {!done && <Badge tone={TASK_STATUS[w.status].tone}>{WORK_STATUS_LABEL[w.status]}</Badge>}
+            {done ? <span className="text-meta tabular-nums text-foreground-secondary">done {fmtShort(w.actual ?? today)}</span> : <DatePair committed={w.committed} forecast={w.forecast} />}
+            {late && <span className="text-meta font-medium text-danger">{daysBetween(w.forecast, today)}d overdue</span>}
+          </div>
         </div>
-        <div className={cx('flex shrink-0 flex-col gap-1', phone ? 'items-start' : 'items-end')}>
-          <DatePair committed={t.committedDate} forecast={t.forecastDate} />
-          {late && <span className="text-[11px] font-medium text-late">{daysBetween(t.forecastDate, today)}d overdue</span>}
-        </div>
-      </div>
-      {w && (
-        <div className="flex items-center gap-2 px-3 pt-2">
-          <WaitingChip to={w} onClick={rid ? () => navigate(`/requests?id=${rid}`) : undefined} />
-          {req && (
-            <span className="font-mono text-[11px] text-ink-2">
-              {req.id} · raised {fmtShort(req.raisedAt)} · {req.committedDate ? `committed ${fmtShort(req.committedDate)}` : req.status === 'OPEN' ? 'not acknowledged' : req.status.toLowerCase()}
-            </span>
-          )}
-        </div>
-      )}
-      <div className="mt-3 flex gap-1.5 border-t border-line bg-canvas/60 px-3 py-2">
-        <button type="button" onClick={onDone} className={cx(act, 'border-line bg-surface text-ok hover:border-ok')}>
-          <Check size={14} aria-hidden /> Done
-        </button>
-        <button type="button" onClick={onMove} className={cx(act, 'border-line bg-surface text-ink hover:border-accent hover:text-accent')}>
-          <CornerUpRight size={14} aria-hidden /> Move
-        </button>
-        {onWait && (
-          <button type="button" onClick={onWait} className={cx(act, 'border-line bg-surface text-wait hover:border-wait')}>
-            <Flag size={14} aria-hidden /> Waiting on…
-          </button>
+        {dep && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-foreground-secondary">
+            <WaitingChip to={dep.to} />
+            {dep.request && <span className="font-mono">{dep.request.id}</span>}
+            {dep.awaitingReceipt ? <span className="font-medium text-foreground">Delivered, awaiting receipt</span>
+              : dep.phase && <StatusBadge kind="phase" status={dep.phase} />}
+            {dep.commitment && <span className="tabular-nums">{dep.commitment}</span>}
+          </div>
+        )}
+        {!done && (
+          <div className="mt-2 flex items-center gap-2">
+            {primary && <button type="button" onClick={primary.run} disabled={!!primary.why} title={primary.why} className={button('secondary')}>{primary.label}</button>}
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild><IconButton label="More actions" aria-describedby={titleId}><MoreHorizontal size={16} aria-hidden /></IconButton></DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="start" sideOffset={6} className="z-50 w-52 rounded-card border border-border bg-surface p-1 shadow-popover">
+                  {menu.filter((m) => !m.hide).map((m) => (
+                    <DropdownMenu.Item key={m.label} disabled={!!m.why} title={m.why} className={menuItem} onSelect={m.run}>{m.label}</DropdownMenu.Item>
+                  ))}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          </div>
         )}
       </div>
     </li>
   );
 }
 
-function QuickAdd({ onAdded }: { onAdded: (title: string, date: string) => void }) {
+function QuickAdd() {
   const today = useStore((s) => s.demoToday);
   const createTask = useStore((s) => s.createTask);
   const [title, setTitle] = useState('');
@@ -274,84 +310,57 @@ function QuickAdd({ onAdded }: { onAdded: (title: string, date: string) => void 
   useEffect(() => setDate(today), [today]);
   const submit = () => {
     if (!title.trim()) return;
-    createTask({ title: title.trim(), forecastDate: date });
-    onAdded(title.trim(), date);
+    if (!createTask({ title: title.trim(), forecastDate: date })) return;
+    toast(`Added: ${title.trim()} · forecast ${fmtShort(date)}`);
     setTitle('');
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="card flex items-center gap-2 p-1.5">
-      <Plus size={16} className="ml-1.5 shrink-0 text-accent" aria-hidden />
-      <input
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="Quick add a task…"
-        aria-label="Quick add task"
-        className="min-w-0 flex-1 bg-transparent py-1.5 text-[13px] outline-none placeholder:text-ink-2"
-      />
-      <input type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Forecast date"
-        className="w-[118px] shrink-0 rounded-input border border-line bg-surface px-1.5 py-1 font-mono text-[11px]" />
-      <button type="submit" disabled={!title.trim()} className="shrink-0 rounded-input bg-accent px-3 py-1.5 text-[12px] font-medium text-surface disabled:opacity-40">Add</button>
+    <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="flex min-w-0 flex-1 basis-[320px] items-center gap-2">
+      <Input fieldSize="sm" className="min-w-0 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Quick add a task…" aria-label="Quick add task" />
+      <div className="w-36 shrink-0">
+        <Input fieldSize="sm" type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Forecast date" />
+      </div>
+      <button type="submit" disabled={!title.trim()} className={button('primary')}>Add</button>
     </form>
   );
 }
 
-// ---- Sheets ------------------------------------------------------------------------------------------------
+// ---- Sheets (Radix dialogs: focus trap, Esc, focus return) ----------------------------------------------------
 
-function Sheet({ phone, title, onClose, children }: { phone: boolean; title: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <div className={cx(phone ? 'absolute' : 'fixed', 'inset-0 z-40 flex bg-ink/30', phone ? 'items-end' : 'items-center justify-center')} onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-        className={cx('flex max-h-[88%] flex-col bg-surface shadow-popover', phone ? 'w-full rounded-t-[20px]' : 'w-[480px] rounded-card border border-line')}
-      >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-input p-1 text-ink-2 hover:bg-canvas"><X size={16} /></button>
-        </div>
-        <div className="overflow-y-auto px-4 py-3">{children}</div>
-      </div>
-    </div>
-  );
-}
+/** Label above a group of buttons (not a single control, so not a <label>). */
+const groupLabel = 'mb-1.5 block text-meta font-medium text-foreground-secondary';
+/** Option button in a pick-one grid (reason, ask kind). */
+const option = (on: boolean) => cx('rounded-input border px-3 py-2 text-left text-table transition-colors',
+  on ? 'border-foreground bg-surface-active font-medium text-foreground' : 'border-border hover:border-border-hover hover:bg-surface-hover');
 
-const label = 'mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-ink-2';
-
-function MoveSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: Task; onClose: () => void; onDone: (f: Flash) => void }) {
+function MoveSheet({ item: t, onClose, onDone }: { item: WorkItem; onClose: () => void; onDone: (f: Flash) => void }) {
   const reasonCodes = useStore((s) => s.reasonCodes);
   const teams = useStore((s) => s.teams);
   const moveForecast = useStore((s) => s.moveForecast);
   const w = t.waitingOn;
-  const [date, setDate] = useState(addDays(t.forecastDate, 7));
+  const [date, setDate] = useState(addDays(t.forecast, 7));
   const [reason, setReason] = useState('');
   const [blame, setBlame] = useState(w && (w.kind === 'TEAM' || w.kind === 'DEPT') ? w.id : t.teamId);
   const [note, setNote] = useState('');
   const loop = reason === 'TEST_FAIL' || reason === 'DESIGN_CHANGE';
-  const ok = !!reason && !!date && date !== t.forecastDate && (!loop || !!note.trim());
+  const ok = !!reason && !!date && date !== t.forecast && (!loop || !!note.trim());
 
   const submit = () => {
     if (!ok) return;
     const before = new Set(selectExceptions(useStore.getState()).map((e) => e.id));
-    if (!moveForecast(t.id.includes(':') ? 'activity' : 'task', t.id, date, reason, note.trim() || undefined, blame)) return;
+    if (!moveForecast(t.source, t.storeId, date, reason, note.trim() || undefined, blame)) return;
     const s = useStore.getState();
-    const fresh = selectExceptions(s).filter((e) => !before.has(e.id) && e.entityId === t.id);
+    const fresh = selectExceptions(s).filter((e) => !before.has(e.id) && e.entityId === t.storeId);
     const name = (id: string) => s.people.find((p) => p.id === id)?.name ?? id;
-    const slip = daysBetween(t.forecastDate, date);
+    const slip = daysBetween(t.forecast, date);
     onDone({
       lines: [
-        <><b>Forecast moved</b> {fmtShort(t.forecastDate)} → {fmtShort(date)} ({slip > 0 ? '+' : ''}{slip}d)</>,
+        <><b>Forecast moved</b> {fmtShort(t.forecast)} → {fmtShort(date)} ({slip > 0 ? '+' : ''}{slip}d)</>,
         <>Reason: {reasonCodes.find((r) => r.code === reason)?.label}. Days booked to <b>{unitLabel(teams, blame)}</b> in the delay ledger.</>,
         ...[...new Set(fresh.map((e) => e.routedToId))].map((to) => {
           const ex = fresh.filter((e) => e.routedToId === to);
           return (
-            <span key={to} className="text-late-soft">
+            <span key={to} className="text-danger-border">
               ⚠ {[...new Set(ex.map((e) => e.ruleId))].join(' + ')} → <b>{name(to)}</b>{to === headId(s) ? "'s exceptions inbox" : ''}: {ex.at(-1)!.detail}
             </span>
           );
@@ -363,52 +372,60 @@ function MoveSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
 
   const units = teams.filter((x) => x.id !== 'management');
   return (
-    <Sheet phone={phone} title="Move forecast" onClose={onClose}>
-      <p className="font-medium">{t.title}</p>
-      <p className="mb-3 mt-1 text-table text-ink-2">Now <DatePair committed={t.committedDate} forecast={t.forecastDate} />. Dates never move silently: pick a reason.</p>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Move forecast" size="sm"
+      footer={<button type="button" disabled={!ok} onClick={submit} className={button('primary', 'w-full', 'lg')}>{reason ? 'Move forecast' : 'Pick a reason to move'}</button>}>
+      <div className="flex flex-col gap-4">
+        <div>
+          <p className="text-body font-medium">{t.title}</p>
+          <p className="mt-1 text-table text-foreground-secondary">Now <DatePair committed={t.committed} forecast={t.forecast} /></p>
+        </div>
 
-      <span className={label}>New forecast</span>
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="New forecast date"
-          className="rounded-input border border-line px-2 py-1.5 font-mono text-[12px]" />
-        {[1, 3, 7].map((n) => (
-          <button key={n} type="button" onClick={() => setDate(addDays(t.forecastDate, n))}
-            className={cx('rounded-full border px-2.5 py-1 font-mono text-[11px]', date === addDays(t.forecastDate, n) ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink-2')}>
-            +{n}d
-          </button>
-        ))}
+        <div>
+          <span className={groupLabel}>New forecast</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-40">
+              <Input fieldSize="sm" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="New forecast date" />
+            </div>
+            {[1, 3, 7].map((n) => {
+              const on = date === addDays(t.forecast, n);
+              return (
+                <button key={n} type="button" aria-pressed={on} onClick={() => setDate(addDays(t.forecast, n))}
+                  className={button('secondary', cx('tabular-nums', on && 'border-foreground bg-surface-active'))}>
+                  +{n}d
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <span className={groupLabel}>Reason (required)</span>
+          <div role="radiogroup" aria-label="Reason" className="grid grid-cols-2 gap-2">
+            {reasonCodes.filter((r) => !r.system).map((r) => (
+              <button key={r.code} type="button" role="radio" aria-checked={reason === r.code} onClick={() => setReason(r.code)} className={option(reason === r.code)}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <Field label="Book the lost days to">
+          <Select value={blame} onChange={(e) => setBlame(e.target.value)}>
+            {units.map((u) => <option key={u.id} value={u.id}>{unitLabel(teams, u.id)}</option>)}
+          </Select>
+        </Field>
+
+        <Field label={loop ? (reason === 'TEST_FAIL' ? 'Failure mode (required): goes to the R&D head for re-test approval' : 'What changes (required): goes to the R&D head for approval') : 'Note (optional)'}>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Final 15K3S build not released" />
+        </Field>
       </div>
-
-      <span className={label}>Reason <span className="text-late">(required)</span></span>
-      <div role="radiogroup" aria-label="Reason" className="mb-3 grid grid-cols-2 gap-1.5">
-        {reasonCodes.map((r) => (
-          <button key={r.code} type="button" role="radio" aria-checked={reason === r.code} onClick={() => setReason(r.code)}
-            className={cx('rounded-input border px-2 py-1.5 text-left text-[12px]', reason === r.code ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line hover:border-ink-2')}>
-            {r.label}
-          </button>
-        ))}
-      </div>
-
-      <label className={label} htmlFor="md-blame">Book the lost days to</label>
-      <select id="md-blame" value={blame} onChange={(e) => setBlame(e.target.value)} className="mb-3 w-full rounded-input border border-line bg-surface px-2 py-1.5 text-[12px]">
-        {units.map((u) => <option key={u.id} value={u.id}>{unitLabel(teams, u.id)}</option>)}
-      </select>
-
-      <label className={label} htmlFor="md-note">{loop ? (reason === 'TEST_FAIL' ? 'Failure mode (required): goes to the R&D head for re-test approval' : 'What changes (required): goes to the R&D head for approval') : 'Note (optional)'}</label>
-      <input id="md-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Final 15K3S build not released"
-        className="mb-4 w-full rounded-input border border-line px-2 py-1.5 text-[12px]" />
-
-      <button type="button" disabled={!ok} onClick={submit}
-        className="w-full rounded-input bg-accent py-2.5 text-[13px] font-medium text-surface disabled:cursor-not-allowed disabled:opacity-40">
-        {reason ? 'Move forecast' : 'Pick a reason to move'}
-      </button>
-    </Sheet>
+    </Dialog>
   );
 }
 
 type WaitTab = 'DEPT' | 'TEAM' | 'PERSON' | 'HEAD';
 
-function WaitSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: Task; onClose: () => void; onDone: (f: Flash) => void }) {
+function WaitSheet({ item: t, onClose, onDone }: { item: WorkItem; onClose: () => void; onDone: (f: Flash) => void }) {
   const teams = useStore((s) => s.teams);
   const people = useStore((s) => s.people);
   const me = useStore((s) => s.currentPersonId);
@@ -419,14 +436,14 @@ function WaitSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
   const curId = cur && (cur.kind === 'TEAM' || cur.kind === 'DEPT') ? cur.id : cur?.kind;
 
   const pick = (w: WaitingOn, who: string, notifyId?: string) => {
-    const rid = setWaitingOn(t.id, w);
+    const rid = setWaitingOn(t.storeId, w);
     const s = useStore.getState();
-    if (notifyId) notify(notifyId, 'INFO', `${s.people.find((p) => p.id === me)?.name} is waiting on you: ${t.title}`, t.id, '/my-day');
+    if (notifyId) notify(notifyId, 'INFO', `${s.people.find((p) => p.id === me)?.name} is waiting on you: ${t.title}`, t.storeId, '/my-day');
     const lead = w.kind === 'TEAM' || w.kind === 'DEPT' ? s.people.find((p) => p.id === s.teams.find((x) => x.id === w.id)?.leaderId) : undefined;
     onDone({
       lines: [
         <><b>{t.title}</b> is now waiting on <b>{who}</b>.</>,
-        rid ? <>Request <span className="font-mono">{rid}</span> raised in {who}'s queue. {lead?.name} notified <Mail size={11} className="inline" aria-hidden /> email in Outbox.</>
+        rid ? <>Request <span className="font-mono">{rid}</span> raised in {who}'s queue. {lead?.name} notified <Mail size={12} className="inline" aria-hidden /> email in Outbox.</>
           : w.kind === 'HEAD' ? "Routed to the R&D head's exceptions inbox." : `${who} has been notified.`,
       ],
       link: rid ? { to: `/requests?id=${rid}`, label: 'Open the request' } : w.kind === 'HEAD' ? { to: '/tower', label: 'Open the tower' } : undefined,
@@ -436,45 +453,52 @@ function WaitSheet({ phone, task: t, onClose, onDone }: { phone: boolean; task: 
   const units = (kinds: string[]) => teams.filter((x) => kinds.includes(x.kind) && x.id !== t.teamId);
   const myTeam = people.find((p) => p.id === me)?.teamId;
   const colleagues = people.filter((p) => p.id !== me && p.role !== 'HEAD' && (p.teamId === myTeam || p.role === 'TEAM_LEADER'));
-  const row = (active: boolean) => cx('flex w-full items-center justify-between rounded-input border px-3 py-2.5 text-left text-[13px]',
-    active ? 'border-wait bg-wait-soft font-medium text-wait' : 'border-line hover:border-wait hover:text-wait');
+  const row = (active: boolean) => cx('flex w-full items-center justify-between gap-3 rounded-input border px-3 py-2 text-left text-table transition-colors',
+    active ? 'border-info-border bg-info-soft font-medium text-info' : 'border-border hover:border-border-hover hover:bg-surface-hover');
+  const hint = 'shrink-0 text-meta font-normal text-foreground-secondary';
+  const pane = 'flex flex-col gap-2 pt-3';
 
   return (
-    <Sheet phone={phone} title="Waiting on…" onClose={onClose}>
-      <p className="mb-3 font-medium">{t.title}</p>
-      <div role="tablist" className="mb-3 grid grid-cols-4 gap-1 rounded-input border border-line bg-canvas p-0.5">
-        {([['DEPT', 'Department'], ['TEAM', 'R&D team'], ['PERSON', 'Person'], ['HEAD', 'Head']] as const).map(([id, l]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-            className={cx('rounded-[4px] py-1 text-[12px] font-medium', tab === id ? 'bg-surface text-wait shadow-[0_0_0_1px_var(--line)]' : 'text-ink-2')}>
-            {l}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        {tab === 'DEPT' && units(['cross-functional', 'external']).filter((x) => x.id !== 'management').map((u) => (
-          <button key={u.id} type="button" className={row(curId === u.id)} onClick={() => pick({ kind: 'DEPT', id: u.id }, unitLabel(teams, u.id))}>
-            {unitLabel(teams, u.id)}<span className="text-[11px] text-ink-2">{curId === u.id ? (requestIdOf(cur) ?? 'no request yet') : 'raises a request'}</span>
-          </button>
-        ))}
-        {tab === 'TEAM' && units(['model', 'support-rnd']).map((u) => (
-          <button key={u.id} type="button" className={row(curId === u.id)} onClick={() => pick({ kind: 'TEAM', id: u.id }, unitLabel(teams, u.id))}>
-            {unitLabel(teams, u.id)}<span className="text-[11px] text-ink-2">raises a request</span>
-          </button>
-        ))}
-        {tab === 'PERSON' && colleagues.map((p) => (
-          <button key={p.id} type="button" className={row(false)} onClick={() => pick({ kind: 'NOTE', note: `Waiting on ${p.name}` }, p.name, p.id)}>
-            <span className="flex items-center gap-2"><Avatar name={p.name} />{p.name}</span><span className="text-[11px] text-ink-2">{p.title}</span>
-          </button>
-        ))}
-        {tab === 'HEAD' && <AskForm task={t} onDone={onDone} />}
-      </div>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Waiting on…" size="sm">
+      <p className="mb-3 text-body font-medium">{t.title}</p>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as WaitTab)}>
+        <TabsList label="Waiting on">
+          {([['DEPT', 'Department'], ['TEAM', 'R&D team'], ['PERSON', 'Person'], ['HEAD', 'Head / TL']] as const).map(([id, l]) => (
+            <TabsTrigger key={id} value={id}>{l}</TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="DEPT" className={pane}>
+          {units(['cross-functional', 'external']).filter((x) => x.id !== 'management').map((u) => (
+            <button key={u.id} type="button" className={row(curId === u.id)} onClick={() => pick({ kind: 'DEPT', id: u.id }, unitLabel(teams, u.id))}>
+              {unitLabel(teams, u.id)}<span className={hint}>{curId === u.id ? (requestIdOf(cur) ?? 'no request yet') : 'raises a request'}</span>
+            </button>
+          ))}
+        </TabsContent>
+        <TabsContent value="TEAM" className={pane}>
+          {units(['model', 'support-rnd']).map((u) => (
+            <button key={u.id} type="button" className={row(curId === u.id)} onClick={() => pick({ kind: 'TEAM', id: u.id }, unitLabel(teams, u.id))}>
+              {unitLabel(teams, u.id)}<span className={hint}>raises a request</span>
+            </button>
+          ))}
+        </TabsContent>
+        <TabsContent value="PERSON" className={pane}>
+          {colleagues.map((p) => (
+            <button key={p.id} type="button" className={row(false)} onClick={() => pick({ kind: 'NOTE', note: `Waiting on ${p.name}` }, p.name, p.id)}>
+              <span className="flex min-w-0 items-center gap-2"><Avatar name={p.name} /><span className="truncate">{p.name}</span></span><span className={hint}>{p.title}</span>
+            </button>
+          ))}
+        </TabsContent>
+        <TabsContent value="HEAD" className="pt-3">
+          <AskForm item={t} onDone={onClose} />
+        </TabsContent>
+      </Tabs>
       {cur && (
-        <button type="button" onClick={() => { setWaitingOn(t.id, null); onDone({ lines: [<><b>{t.title}</b> is no longer waiting.</>] }); }}
-          className="mt-3 w-full rounded-input border border-line py-2 text-[12px] text-ink-2 hover:text-ink">
+        <button type="button" onClick={() => { setWaitingOn(t.storeId, null); toast(`${t.title} is no longer waiting.`); onClose(); }}
+          className={button('ghost', 'mt-3 w-full')}>
           Clear: not waiting any more
         </button>
       )}
-    </Sheet>
+    </Dialog>
   );
 }
 
@@ -487,138 +511,168 @@ const ASK_KINDS: { kind: AskKind; hint: string }[] = [
 ];
 
 /** Ask the head for something. Tied to a task, the task shows ⟶ R&D head until answered. */
-function AskForm({ task, onDone }: { task?: Task; onDone: (f: Flash) => void }) {
+function AskForm({ item: task, kind: kind0 = 'DECISION', onDone }: { item?: WorkItem; kind?: AskKind; onDone: () => void }) {
   const raiseAsk = useStore((s) => s.raiseAsk);
   const today = useStore((s) => s.demoToday);
-  const [kind, setKind] = useState<AskKind>('DECISION');
+  const [kind, setKind] = useState<AskKind>(kind0);
   const [title, setTitle] = useState(task?.title ?? '');
   const [ask, setAsk] = useState('');
-  const [date, setDate] = useState(addDays(task?.committedDate && task.committedDate > today ? task.committedDate : today, 7));
+  const [date, setDate] = useState(addDays(task?.committed && task.committed > today ? task.committed : today, 7));
   const needsDate = kind === 'DATE_EXTENSION';
+  // Who decides (client Q13): date changes go to the team lead unless they pass the milestone or the project is red.
+  const approver = useStore((s) => (needsDate ? dateChangeApprover(s, task, date) : headId(s)));
+  const toHead = useStore((s) => approver === headId(s));
+  const self = useStore((s) => approver === s.currentPersonId);
+  const approverName = useStore((s) => s.people.find((p) => p.id === approver)?.name ?? '');
+  const who = toHead ? 'R&D head' : `team lead (${approverName})`;
   const ok = title.trim() && (ask.trim() || kind === 'APPROVAL') && (!needsDate || (task && date));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ok) return;
-    raiseAsk({ kind, title: title.trim(), ask: ask.trim(), taskId: task?.id, proposedDate: needsDate ? date : undefined });
-    onDone({
-      lines: [<><b>{ASK_LABEL[kind]}</b> asked from the R&amp;D head: {title.trim()}</>, task ? 'The task shows ⟶ R&D head until it is answered. You will be notified.' : 'It is in his inbox now. You will be notified.'],
-    });
+    if (!raiseAsk({ kind, title: title.trim(), ask: ask.trim(), ...(task ? (task.source === 'task' ? { taskId: task.storeId } : { itemId: task.storeId }) : {}), proposedDate: needsDate ? date : undefined })) return;
+    toast(self
+      ? `New date ${fmtShort(date)} applied: ${title.trim()}. As ${toHead ? 'R&D head' : 'team lead'} your change is the approval. It is in the delay ledger.`
+      : `${ASK_LABEL[kind]} asked from the ${who}: ${title.trim()}. ${task && toHead ? 'The task shows ⟶ R&D head until it is answered.' : 'It is in their inbox now.'} You will be notified.`);
+    onDone();
   };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <div>
-        <span className={label}>What do you need</span>
-        <div className="grid grid-cols-2 gap-1.5">
+        <span className={groupLabel}>What do you need</span>
+        <div className="grid grid-cols-2 gap-2">
           {ASK_KINDS.map((k) => (
-            <button key={k.kind} type="button" onClick={() => setKind(k.kind)} aria-pressed={kind === k.kind}
-              className={cx('rounded-input border px-2.5 py-1.5 text-left', kind === k.kind ? 'border-accent bg-accent-soft' : 'border-line hover:border-accent')}>
-              <span className={cx('block text-[13px] font-medium', kind === k.kind && 'text-accent')}>{ASK_LABEL[k.kind]}</span>
-              <span className="block text-[11px] text-ink-2">{k.hint}</span>
+            <button key={k.kind} type="button" onClick={() => setKind(k.kind)} aria-pressed={kind === k.kind} className={option(kind === k.kind)}>
+              <span className="block font-medium">{ASK_LABEL[k.kind]}</span>
+              <span className="block text-meta font-normal text-foreground-secondary">{k.hint}</span>
             </button>
           ))}
         </div>
       </div>
       {!task && (
-        <label><span className={label}>Subject</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Second source for BLDC motor" className="h-9 w-full rounded-input border border-line px-2.5 text-[13px] outline-none focus:border-accent" />
-        </label>
+        <Field label="Subject">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Second source for BLDC motor" />
+        </Field>
       )}
       {needsDate && (task ? (
-        <label><span className={label}>New date (committed {fmtShort(task.committedDate)})</span>
-          <input type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="h-9 w-full rounded-input border border-line px-2.5 text-[13px] outline-none focus:border-accent" />
-        </label>
-      ) : <p className="text-table text-late">Raise a date extension from the task: Waiting on… → Head.</p>)}
-      <label><span className={label}>{kind === 'INVOLVE' ? 'Who / which team, and why' : kind === 'APPROVAL' ? 'Details (optional)' : 'Details'}</span>
-        <textarea value={ask} onChange={(e) => setAsk(e.target.value)} rows={3}
-          placeholder={kind === 'DATE_EXTENSION' ? 'Why the extra days are needed' : kind === 'INVOLVE' ? 'e.g. Need Electronics to join the DV review' : 'One or two lines the head can act on'}
-          className="w-full rounded-input border border-line px-2.5 py-2 text-[13px] outline-none focus:border-accent" />
-      </label>
-      <button type="submit" disabled={!ok} className="h-10 rounded-input bg-accent text-[13px] font-medium text-surface disabled:opacity-40">Send to R&amp;D head</button>
+        <Field label={`New date (committed ${fmtShort(task.committed)})`}>
+          <Input type="date" value={date} min={today} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        </Field>
+      ) : <p className="text-table text-danger">Open from a task</p>)}
+      {needsDate && task && (
+        <p className="text-table text-foreground-secondary">
+          {self ? 'Applies now' : `Approver: ${toHead ? 'R&D head' : approverName}`}
+        </p>
+      )}
+      <Field label={kind === 'INVOLVE' ? 'Who / which team, and why' : kind === 'APPROVAL' ? 'Details (optional)' : 'Details'}>
+        <Textarea value={ask} onChange={(e) => setAsk(e.target.value)} rows={3}
+          placeholder={kind === 'DATE_EXTENSION' ? 'Why the extra days are needed' : kind === 'INVOLVE' ? 'e.g. Need Electronics to join the DV review' : 'One or two lines the head can act on'} />
+      </Field>
+      <button type="submit" disabled={!ok} className={button('primary', 'w-full', 'lg')}>{self ? 'Apply new date' : `Send to ${who}`}</button>
     </form>
   );
 }
 
-function Toast({ phone, flash, onClose }: { phone: boolean; flash: Flash; onClose: () => void }) {
+/** Kept local: carries several lines and a follow-up link, which the global toast cannot show. */
+function Notice({ phone, flash, onClose }: { phone: boolean; flash: Flash; onClose: () => void }) {
   return (
-    <div role="status" className={cx(phone ? 'absolute inset-x-3 bottom-4' : 'fixed bottom-6 left-1/2 w-[560px] -translate-x-1/2', 'z-50 rounded-card bg-ink px-4 py-3 text-[12px] text-surface shadow-popover')}>
-      <div className="flex gap-3">
-        <Check size={16} className="mt-0.5 shrink-0 text-accent-soft" aria-hidden />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          {flash.lines.map((l, i) => <div key={i}>{l}</div>)}
-          {(flash.link || flash.undo) && (
-            <div className="mt-1 flex gap-3">
-              {flash.link && <Link to={flash.link.to} className="font-medium text-accent-soft underline underline-offset-2">{flash.link.label}</Link>}
-              {flash.undo && <button type="button" onClick={flash.undo} className="inline-flex items-center gap-1 font-medium text-accent-soft"><Undo2 size={12} aria-hidden /> Undo</button>}
-            </div>
-          )}
-        </div>
-        <button type="button" onClick={onClose} aria-label="Dismiss" className="self-start text-surface/60 hover:text-surface"><X size={14} /></button>
+    <div aria-live="polite" className={cx(phone ? 'absolute inset-x-3 bottom-4' : 'fixed bottom-4 left-4 right-4 sm:right-auto sm:w-[28rem]',
+      'z-50 flex gap-2 rounded-card bg-primary px-3 py-3 text-table text-primary-foreground shadow-popover')}>
+      <Check size={16} className="mt-0.5 shrink-0 text-success-border" aria-hidden />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {flash.lines.map((l, i) => <div key={i}>{l}</div>)}
+        {flash.link && <Link to={flash.link.to} className="mt-1 self-start font-medium underline underline-offset-2">{flash.link.label}</Link>}
       </div>
+      <button type="button" aria-label="Dismiss" onClick={onClose} className="self-start opacity-70 hover:opacity-100"><X size={14} /></button>
     </div>
   );
 }
 
-// ---- Side panel: what the system did with your taps -------------------------------------------------------
+// ---- Side column: my requests and my projects ---------------------------------------------------------------
 
-const ACTION_TEXT: Record<string, string> = {
-  TASK_COMPLETE: 'Marked done', TASK_CREATE: 'Added task', TASK_UPDATE: 'Updated task', FORECAST_MOVE: 'Moved forecast',
-  WAITING_ON: 'Flagged waiting on', REQUEST_RAISE: 'Raised request', REQUEST_ACCEPT: 'Accepted commitment',
+/** Next step on a request, from where it stands (requests.ts requestPhase). */
+const NEXT_STEP: Record<ReturnType<typeof requestPhase>, (to: string) => string> = {
+  AWAITING_ACK: (to) => `${to} to acknowledge`,
+  AWAITING_COMMITMENT: (to) => `${to} to commit a date`,
+  AWAITING_ACCEPTANCE: () => 'Accept or counter the date',
+  ACCEPTED: (to) => `${to} to deliver`,
+  AWAITING_RECEIPT: () => 'Confirm receipt',
+  CLOSED: () => '',
+  CANCELLED: () => '',
 };
 
-function SidePanel() {
+/** Open requests I raised or that hold up my work. */
+function MyRequests() {
   const me = useStore((s) => s.currentPersonId);
-  const log = useStore((s) => s.actionLog);
   const requests = useStore((s) => s.requests);
-  const tasks = useStore((s) => s.tasks);
   const teams = useStore((s) => s.teams);
-  const emails = useStore((s) => s.emails);
-  const navigate = useNavigate();
-  // only the engineer's own taps; presenter actions (clock, digest runs) are not theirs
-  const mine = useMemo(() => log.filter((l) => l.byId === me && l.action in ACTION_TEXT).slice(-8).reverse(), [log, me]);
-  const myReqs = useMemo(() => requests.filter((r) => r.raisedById === me).slice(-6).reverse(), [requests, me]);
-  const myMail = emails.filter((e) => e.ccIds?.includes(me) || e.toIds.includes(me)).length;
-  const titleOf = (id: string) => tasks.find((t) => t.id === id)?.title ?? requests.find((r) => r.id === id)?.title ?? id;
-
+  const dateChanges = useStore((s) => s.dateChanges);
+  const items = useWorkItems();
+  const mine = useMemo(() => {
+    const linked = new Set(itemsByOwner(items, me).flatMap((w) => w.requestIds));
+    return requests.filter((r) => isRequestOpen(r) && (r.raisedById === me || linked.has(r.id)))
+      .sort((a, b) => (a.committedDate ?? a.requestedDate ?? '9').localeCompare(b.committedDate ?? b.requestedDate ?? '9'));
+  }, [items, requests, me]);
   return (
-    <aside className="flex flex-col gap-6">
-      <section className="card">
-        <div className="border-b border-line px-4 py-3">
-          <h2 className="text-[15px] font-semibold">What your taps did</h2>
-          <p className="text-table text-ink-2">Every update is logged and reaches the team page and the tower at once.</p>
-        </div>
+    <Panel title="My requests" count={mine.length}>
+      {mine.length === 0 ? <EmptyState>No open requests.</EmptyState> : (
         <ul>
-          {mine.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">Nothing yet today. Tap ✓, ↷ or ⚑ on a task.</li>}
-          {mine.map((l) => (
-            <li key={l.id} className="border-b border-line px-4 py-2 last:border-0">
-              <div className="text-table"><span className="font-medium">{ACTION_TEXT[l.action] ?? l.action.toLowerCase().replace(/_/g, ' ')}</span> · {titleOf(l.entityId)}</div>
-              {l.note && <div className="font-mono text-[11px] text-ink-2">{l.action === 'WAITING_ON' ? (teams.find((t) => t.id === l.note)?.name ?? (l.note === 'HEAD' ? 'R&D head' : l.note)) : l.note}</div>}
-            </li>
-          ))}
+          {mine.map((r) => {
+            const phase = requestPhase(r);
+            const to = unitLabel(teams, r.toId);
+            return (
+              <li key={r.id} className="border-b border-border last:border-0">
+                <Link to={`/requests?id=${r.id}`} className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-surface-hover">
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 text-table font-medium">{r.title}</span>
+                    <StatusBadge kind="phase" status={phase} className="shrink-0" />
+                  </span>
+                  <span className="text-meta text-foreground-secondary">
+                    {to} · <span className="font-mono">{r.id}</span>{r.requestedDate && <> · needed <span className="tabular-nums">{fmtShort(r.requestedDate)}</span></>}
+                    {r.committedDate && <> · <span className="tabular-nums">{commitmentText(r, dateChanges)}</span></>}
+                  </span>
+                  <span className="text-meta text-foreground">{NEXT_STEP[phase](to)}</span>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
-        <Link to="/outbox" className="flex items-center gap-1.5 border-t border-line px-4 py-2 text-table text-accent hover:underline">
-          <Mail size={13} aria-hidden /> <span className="num">{myMail}</span> emails involving you in the Outbox
-        </Link>
-      </section>
-      <section className="card">
-        <div className="border-b border-line px-4 py-3">
-          <h2 className="text-[15px] font-semibold">Requests you raised</h2>
-          <p className="text-table text-ink-2">Each blocker has an address and a committed date both sides see.</p>
-        </div>
+      )}
+    </Panel>
+  );
+}
+
+/** Projects I own, lead or have work on (and may see). */
+function MyProjects() {
+  const me = useStore((s) => s.currentPersonId);
+  const s = useStore(useShallow((st) => ({ people: st.people, teams: st.teams, tasks: st.tasks, projects: st.projects })));
+  const items = useWorkItems();
+  const health = useHealthMap();
+  const mine = useMemo(() => {
+    const withWork = new Set(itemsByOwner(items, me).map((w) => w.projectId));
+    const leads = new Set(s.teams.filter((t) => t.leaderId === me).map((t) => t.id));
+    return s.projects.filter((p) => canSeeProject(s, me, p) && (p.ownerId === me || withWork.has(p.id) || leads.has(p.teamId)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [s, items, me]);
+  return (
+    <Panel title="My projects" count={mine.length}>
+      {mine.length === 0 ? <EmptyState>No assigned projects.</EmptyState> : (
         <ul>
-          {myReqs.length === 0 && <li className="px-4 py-6 text-center text-table text-ink-2">No requests raised.</li>}
-          {myReqs.map((r) => (
-            <li key={r.id} className="border-b border-line last:border-0">
-              <button type="button" onClick={() => navigate(`/requests?id=${r.id}`)} className="flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-canvas">
-                <WaitingChip to={unitLabel(teams, r.toId)} />
-                <span className="min-w-0 flex-1 truncate text-table">{r.title}</span>
-                <span className="shrink-0 text-right font-mono text-[11px] text-ink-2">
-                  {r.id}<br />{r.committedDate ? `committed ${fmtShort(r.committedDate)}` : r.status.toLowerCase()}
-                </span>
-              </button>
-            </li>
-          ))}
+          {mine.map((p) => {
+            const h = health.get(p.id);
+            return (
+              <li key={p.id} className="border-b border-border last:border-0">
+                <Link to={`/projects/${p.id}`} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 transition-colors hover:bg-surface-hover">
+                  <span className="min-w-0 truncate text-table font-medium">{p.name}</span>
+                  <span className="flex shrink-0 items-center gap-3 text-meta text-foreground-secondary">
+                    <span>{p.stopped ? 'Stopped' : stageLabel(p)}</span>
+                    {h && <RagDot rag={h.effective} showLabel />}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
-      </section>
-    </aside>
+      )}
+    </Panel>
   );
 }

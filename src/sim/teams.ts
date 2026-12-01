@@ -1,12 +1,17 @@
 // Simulated Microsoft Teams: meetings, invites, transcript and MOM publishing. Nothing leaves the browser.
+import { PHASE_LABEL, requestPhase } from '../domain/requests';
 import transcriptVtt from '../../seed/demo-meeting-transcript.vtt?raw';
 import { extractMom, ownerFromText, parseVtt, resolveDate } from '../domain/mom-extractor';
+import { check, type Permission } from '../domain/access';
 import { isOpen, isOverdue } from '../domain/metrics';
 import { parseMom } from '../domain/mom-upload';
-import type { AgendaItem, Meeting, Mom, StageCode } from '../domain/types';
-import { fmtDay, fmtShort } from '../lib/dates';
+import { isRequestBlocking } from '../domain/requests';
+import { STAGE_LABEL, type AgendaItem, type Decision, type DomainState, type Meeting, type Mom, type Project, type Request, type StageCode } from '../domain/types';
+import { daysBetween, fmtDay, fmtShort } from '../lib/dates';
+import { esc } from '../lib/html';
 import { isRequestLive, shortTeam } from '../store/selectors';
 import { useStore } from '../store/store';
+import { toast } from '../store/toast';
 import { sendEmail } from './mailer';
 import { notify } from './notifications';
 
@@ -14,14 +19,71 @@ export const joinUrl = (id: string) => `https://teams.microsoft.com/l/meetup-joi
 export const meetingDate = (m: Pick<Meeting, 'start'>) => m.start.slice(0, 10);
 export const meetingTime = (m: Pick<Meeting, 'start'>) => m.start.slice(11, 16);
 
+/** The one permission gate for every mutating meeting function: refused = warning toast, nothing changes. */
+function allowed(action: Permission): boolean {
+  const s = useStore.getState();
+  const v = check(s, s.currentPersonId, action);
+  if (!v.ok) toast(v.reason, { tone: 'warn' });
+  return v.ok;
+}
+
+/** The seeded VTT is the 16 Oct MHI 2028 review; only meetings on that project (whole project or DV) get it. */
+export const hasSeedTranscript = (m: Pick<Meeting, 'scope'>) =>
+  m.scope.projectId === 'prj-rac-01' && (!m.scope.stage || m.scope.stage === 'DV');
+
+/** For screens: the refusal reason for this persona, or undefined when allowed (disable + tooltip). */
+export const useDenied = (action: Permission) =>
+  useStore((s) => { const v = check(s, s.currentPersonId, action); return v.ok ? undefined : v.reason; });
+
 const name = (id: string) => useStore.getState().people.find((p) => p.id === id)?.name ?? id;
 const teamName = (id: string) => shortTeam(useStore.getState().teams.find((t) => t.id === id)?.name ?? id);
 
-/** Auto agenda: open requests, blocked and overdue items in scope. Text is "<Kind>: <detail>". */
+export interface ProjectReview {
+  project: Project;
+  stage: StageCode;
+  milestone: string | null;
+  committed: string | null;
+  forecast: string | null;
+  /** Forecast − committed, calendar days (null when either is unknown). */
+  varianceDays: number | null;
+  /** Open requests that still block work on the project, oldest first. */
+  blockers: Request[];
+  /** Pending asks on the project (gate reviews, approvals, date extensions ...). */
+  decisions: Decision[];
+}
+
+/** Project review facts for a meeting scope, live from shared state (Phase 04, 4K). Pure. The milestone is the scoped
+ *  stage's stagePlan entry (committed vs forecast); the current stage falls back to project.nextMilestone. */
+export function projectReview(s: Pick<DomainState, 'projects' | 'requests' | 'decisions'>, projectId: string, stage?: StageCode): ProjectReview | null {
+  const project = s.projects.find((p) => p.id === projectId);
+  if (!project) return null;
+  const st = stage ?? project.stage;
+  const e = project.stagePlan?.find((x) => x.stage === st && x.applicability !== 'SKIPPED');
+  const current = st === project.stage;
+  const milestone = current ? project.nextMilestone ?? (e ? `${STAGE_LABEL[st]} closure` : null) : e ? `${STAGE_LABEL[st]} closure` : null;
+  const committed = (current ? project.nextMilestoneDate : null) ?? e?.committedEnd ?? null;
+  const forecast = e?.forecastEnd || null;
+  return {
+    project, stage: st, milestone, committed, forecast,
+    varianceDays: committed && forecast ? daysBetween(committed, forecast) : null,
+    blockers: s.requests.filter((r) => r.projectId === projectId && isRequestBlocking(r)).sort((a, b) => a.raisedAt.localeCompare(b.raisedAt)),
+    decisions: s.decisions.filter((d) => d.projectId === projectId && d.status === 'PENDING'),
+  };
+}
+
+/** Auto agenda: upcoming milestone, pending decisions (gate reviews first), then open requests, blocked and overdue
+ *  items in scope. Text is "<Kind>: <detail>". */
 export function buildAgenda(scope: Meeting['scope']): AgendaItem[] {
   const s = useStore.getState();
   if (!scope.projectId) return [];
   const items: AgendaItem[] = [];
+  const rv = projectReview(s, scope.projectId, scope.stage);
+  if (rv?.milestone && rv.committed) {
+    const slip = rv.varianceDays && rv.varianceDays > 0 ? `, forecast ${fmtShort(rv.forecast!)} (+${rv.varianceDays}d)` : '';
+    items.push({ text: `Milestone: ${rv.milestone} ${fmtShort(rv.committed)}${slip}` });
+  }
+  for (const d of [...(rv?.decisions ?? [])].sort((a, b) => Number(b.kind === 'GATE') - Number(a.kind === 'GATE')))
+    items.push({ text: `Decision: ${d.title}` });
   const tasks = s.tasks.filter((t) => t.projectId === scope.projectId && isOpen(t) && (!scope.stage || !t.stage || t.stage === scope.stage));
   for (const t of tasks) {
     const w = t.waitingOn;
@@ -30,7 +92,7 @@ export function buildAgenda(scope: Meeting['scope']): AgendaItem[] {
   }
   for (const t of tasks) if (isOverdue(t, s.demoToday)) items.push({ text: `Overdue: ${t.title} (since ${fmtShort(t.forecastDate)})`, refId: t.id });
   for (const r of s.requests.filter((r) => r.projectId === scope.projectId && isRequestLive(r)))
-    items.push({ text: `Open request: ${r.title} ⟶ ${teamName(r.toId)} (${r.status.toLowerCase()})`, refId: r.id });
+    items.push({ text: `Open request: ${r.title} ⟶ ${teamName(r.toId)} (${PHASE_LABEL[requestPhase(r)].toLowerCase()})`, refId: r.id });
   const plan = s.projects.find((p) => p.id === scope.projectId)?.plan ?? [];
   const late = plan.filter((a) => (!scope.stage || a.stage === scope.stage) && a.status !== 'DONE' && a.forecastEnd < s.demoToday && a.status !== 'BLOCKED');
   // ponytail: cap plan activities so the agenda stays readable; show "+N more" if someone asks
@@ -49,8 +111,9 @@ export interface NewMeeting {
   weekly: boolean;
 }
 
-/** Creates the meeting, its agenda and the INVITE email. Returns the meeting id. */
+/** Creates the meeting, its agenda and the INVITE email. Returns the meeting id, or '' if refused. */
 export function scheduleMeeting(input: NewMeeting): string {
+  if (!allowed('scheduleMeeting')) return '';
   const s = useStore.getState();
   const id = `mtg-${s.meetings.length + 1}`;
   const scope = { projectId: input.projectId || undefined, stage: input.projectId ? input.stage : undefined };
@@ -63,10 +126,11 @@ export function scheduleMeeting(input: NewMeeting): string {
   sendEmail({
     kind: 'INVITE', toIds: m.attendeeIds, ccIds: [m.organiserId], relatedId: id,
     subject: `Invitation: ${m.title} · ${fmtDay(input.date)} ${input.time}${input.weekly ? ' (weekly)' : ''}`,
-    html: `<p>${name(m.organiserId)} invited you to a Microsoft Teams meeting.</p>
-<p><b>${m.title}</b><br/>${fmtDay(input.date)}, ${input.time} (${m.durationMin} min)${input.weekly ? ', repeats weekly' : ''}</p>
-<p><a href="${m.teamsJoinUrl}">Join the meeting now</a></p>
-${m.agenda.length ? `<p><b>Agenda</b></p><ol>${m.agenda.map((a) => `<li>${a.text}</li>`).join('')}</ol>` : ''}`,
+    // The Teams link is shown as text only: the Outbox must never open the real Teams domain.
+    html: `<p>${esc(name(m.organiserId))} invited you to a Microsoft Teams meeting.</p>
+<p><b>${esc(m.title)}</b><br/>${fmtDay(input.date)}, ${esc(input.time)} (${m.durationMin} min)${input.weekly ? ', repeats weekly' : ''}</p>
+<p>Join the meeting: <code>${esc(m.teamsJoinUrl)}</code> (simulated)</p>
+${m.agenda.length ? `<p><b>Agenda</b></p><ol>${m.agenda.map((a) => `<li>${esc(a.text)}</li>`).join('')}</ol>` : ''}`,
   });
   for (const a of m.attendeeIds) if (a !== m.organiserId) notify(a, `Meeting invite: ${m.title}`, `/meetings/${id}`);
   useStore.getState().logAction('MEETING_SCHEDULE', id);
@@ -78,14 +142,18 @@ const patchMeeting = (id: string, patch: Partial<Meeting>) =>
 const patchMom = (id: string, patch: Partial<Mom>) =>
   useStore.setState((s) => ({ moms: s.moms.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
 
-/** "Simulate: meeting ended": loads the seed transcript. */
+/** "Simulate: meeting ended". Only the MHI 2028 review has a (seeded) transcript; other meetings end without one. */
 export function endMeeting(id: string) {
-  patchMeeting(id, { status: 'ENDED', transcript: parseVtt(transcriptVtt) });
+  if (!allowed('scheduleMeeting')) return;
+  const m = useStore.getState().meetings.find((x) => x.id === id);
+  if (!m) return;
+  patchMeeting(id, { status: 'ENDED', transcript: hasSeedTranscript(m) ? parseVtt(transcriptVtt) : undefined });
   useStore.getState().logAction('MEETING_END', id);
 }
 
-/** Runs the rule-based extractor and stores a DRAFT MOM. */
+/** Runs the rule-based extractor and stores a DRAFT MOM (empty, to fill by hand, when there is no transcript). '' if refused. */
 export function draftMom(meetingId: string): string {
+  if (!allowed('scheduleMeeting')) return '';
   const s = useStore.getState();
   const m = s.meetings.find((x) => x.id === meetingId)!;
   const id = `mom-${s.moms.length + 1}`;
@@ -97,6 +165,7 @@ export function draftMom(meetingId: string): string {
 
 /** An ended meeting's MOM from an uploaded file (domain/mom-upload format) -> a draft to review and publish. */
 export function uploadMom(meetingId: string, text: string, fileName = 'MOM.txt'): string[] {
+  if (!allowed('scheduleMeeting')) return ['Not allowed.'];
   const s = useStore.getState();
   const m = s.meetings.find((x) => x.id === meetingId)!;
   const p = parseMom(s, text);
@@ -116,7 +185,9 @@ export function uploadMom(meetingId: string, text: string, fileName = 'MOM.txt')
   return [];
 }
 
-export const updateMom = patchMom;
+export function updateMom(id: string, patch: Partial<Mom>) {
+  if (allowed('scheduleMeeting')) patchMom(id, patch);
+}
 
 /** A decision that names a team and a date gets a follow-up task for that team's leader (e.g. Electronics, by the 19th). */
 export function decisionFollowUp(text: string, m: Pick<Meeting, 'start'>) {
@@ -125,31 +196,40 @@ export function decisionFollowUp(text: string, m: Pick<Meeting, 'start'>) {
   return ownerId && due ? { ownerId, due } : null;
 }
 
-/** Publishes: one task per action (and per decision with an owner), the MOM record, an email and a notification to attendees. */
-export function publishMom(momId: string) {
+/** Publishes: one task per action (and per decision with an owner), the MOM record, an email and a notification to attendees.
+ *  All or nothing: if the persona may not create any one of the tasks, nothing is created, published or sent. */
+export function publishMom(momId: string): boolean {
+  if (!allowed('publishMom')) return false;
   const s = useStore.getState();
-  const mom = s.moms.find((x) => x.id === momId)!;
-  const m = s.meetings.find((x) => x.id === mom.meetingId)!;
+  const mom = s.moms.find((x) => x.id === momId);
+  const m = s.meetings.find((x) => x.id === mom?.meetingId);
+  if (!mom || !m || mom.status === 'PUBLISHED') return false;
   const { projectId, stage } = m.scope;
-  const actions = mom.actions.map((a) => ({
-    ...a,
-    taskId: a.taskId ?? s.createTask({ title: a.text, ownerIds: a.ownerId ? [a.ownerId] : undefined, forecastDate: a.dueDate, projectId, stage, source: 'mom', momId, size: 'S' }),
-  }));
-  for (const d of mom.decisions) {
-    const f = decisionFollowUp(d.text, m);
-    if (f) s.createTask({ title: d.text, ownerIds: [f.ownerId], forecastDate: f.due, projectId, stage, source: 'mom', momId, size: 'S' });
-  }
+  const toCreate = [
+    ...mom.actions.filter((a) => !a.taskId).map((a) => ({ title: a.text, ownerIds: a.ownerId ? [a.ownerId] : undefined, forecastDate: a.dueDate })),
+    ...mom.decisions.flatMap((d) => {
+      const f = decisionFollowUp(d.text, m);
+      return f ? [{ title: d.text, ownerIds: [f.ownerId], forecastDate: f.due }] : [];
+    }),
+  ];
+  // Same check the store's createTask guard runs, done up front so a refusal half-way cannot leave a partial publish.
+  const refused = toCreate.map((t) => check(s, s.currentPersonId, 'createWorkItem', { ownerIds: t.ownerIds })).find((v) => !v.ok);
+  if (refused && !refused.ok) { toast(`MOM not published: ${refused.reason}`, { tone: 'warn' }); return false; }
+  const ids = toCreate.map((t) => s.createTask({ ...t, projectId, stage, source: 'mom', momId, size: 'S' }));
+  let i = 0;
+  const actions = mom.actions.map((a) => ({ ...a, taskId: a.taskId ?? ids[i++] }));
   patchMom(momId, { actions, status: 'PUBLISHED', publishedAt: useStore.getState().demoToday });
   const row = (a: Mom['actions'][number]) =>
-    `<tr><td>${a.text}</td><td>${a.ownerId ? name(a.ownerId) : 'Unassigned'}</td><td>${a.dueDate ? fmtShort(a.dueDate) : '-'}</td></tr>`;
+    `<tr><td>${esc(a.text)}</td><td>${a.ownerId ? esc(name(a.ownerId)) : 'Unassigned'}</td><td>${a.dueDate ? fmtShort(a.dueDate) : '-'}</td></tr>`;
   sendEmail({
     kind: 'MOM', toIds: m.attendeeIds, ccIds: [m.organiserId], relatedId: momId,
     subject: `MOM: ${m.title} · ${fmtDay(meetingDate(m))}`,
     html: `<p>Minutes of the meeting held on ${fmtDay(meetingDate(m))}.</p>
-<p><b>Decisions</b></p><ul>${mom.decisions.map((d) => `<li>${d.text}</li>`).join('')}</ul>
+<p><b>Decisions</b></p><ul>${mom.decisions.map((d) => `<li>${esc(d.text)}</li>`).join('')}</ul>
 <p><b>Actions</b> (added as tasks in the Control Tower)</p>
 <table><thead><tr><th>Action</th><th>Owner</th><th>Due</th></tr></thead><tbody>${actions.map(row).join('')}</tbody></table>`,
   });
   for (const a of m.attendeeIds) notify(a, `MOM published: ${m.title}`, `/meetings/${m.id}`, 'MOM', momId);
   useStore.getState().logAction('MOM_PUBLISH', momId, `${actions.length} tasks`);
+  return true;
 }

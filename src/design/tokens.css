@@ -1,21 +1,79 @@
-/* "Drawing office" design tokens (POC_BUILD_PLAN.md section 4). Light theme only. */
+/* R&D Control Tower design tokens: one light theme, Geist-inspired. Spec: docs/DESIGN_SYSTEM.md.
+   Semantic names are canonical. The short legacy names at the bottom alias them so existing classes
+   (bg-canvas, text-ink, border-line, text-late ...) keep working; new code uses the semantic names. */
 :root {
-  --canvas: #f6f5f1;
+  /* Surfaces */
+  --background: #ffffff;
+  --background-secondary: #fafafa; /* page canvas */
   --surface: #ffffff;
-  --line: #e4e1d8;
-  --ink: #1b2230;
-  --ink-2: #5b6472;
-  --accent: #0e7c7b;
-  --accent-soft: #e3f1f0;
-  --ok: #2e7d4f;
-  --risk: #b7791f;
-  --late: #b42318;
-  --wait: #6e56cf;
-  --hold: #8a8f98;
-  /* soft tints for chips and badges */
-  --ok-soft: #e6f2ea;
-  --risk-soft: #f8efdf;
-  --late-soft: #f9e5e3;
-  --wait-soft: #eeeafb;
-  --hold-soft: #eeeff1;
+  --surface-hover: #f5f5f5;
+  --surface-active: #ededed; /* selected nav, pressed */
+
+  /* Text */
+  --foreground: #171717;
+  --foreground-secondary: #666666; /* 5.5:1 on the canvas */
+  --foreground-tertiary: #737373; /* 4.5:1 on the canvas; never on surface-hover */
+
+  /* Lines */
+  --border: #e5e5e5; /* dividers, panel edges */
+  --border-hover: #d4d4d4;
+  --border-strong: #8f8f8f; /* form-control edges: 3.2:1 (WCAG 1.4.11) */
+
+  /* Actions */
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --primary-hover: #383838;
+  --danger-hover: #a51818;
+  --focus: #2563eb;
+
+  /* Status. Text colour >= 4.5:1 on white and on its own soft tint. */
+  --success: #067647; /* completed / on track */
+  --success-soft: #ecfdf3;
+  --success-border: #abefc6;
+  --warning: #b45309; /* at risk / pending intervention */
+  --warning-soft: #fffbeb;
+  --warning-border: #fde68a;
+  --danger: #c81e1e; /* overdue / delayed / critical */
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --info: #2563eb; /* in progress / waiting on another team */
+  --info-soft: #eff6ff;
+  --info-border: #bfdbfe;
+  --neutral: #737373; /* not started / inactive / on hold */
+  --neutral-soft: #f5f5f5;
+  --neutral-border: #e5e5e5;
+
+  /* Heatmap ramp (count relative to the busiest cell): pale amber to red. */
+  --heat: var(--danger);
+  --heat-base: var(--warning-soft);
+
+  /* Type */
+  --font-sans: 'Geist Sans', -apple-system, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+
+  /* Radius */
+  --r-card: 8px;
+  --r-input: 6px;
+
+  /* Materials */
+  --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 8px rgba(0, 0, 0, 0.04), 0 16px 24px rgba(0, 0, 0, 0.06);
+  --overlay: rgba(0, 0, 0, 0.32);
+
+  /* Legacy aliases (do not use in new code). */
+  --canvas: var(--background-secondary);
+  --line: var(--border);
+  --ink: var(--foreground);
+  --ink-2: var(--foreground-secondary);
+  --accent: var(--primary);
+  --accent-soft: var(--surface-active);
+  --ok: var(--success);
+  --ok-soft: var(--success-soft);
+  --risk: var(--warning);
+  --risk-soft: var(--warning-soft);
+  --late: var(--danger);
+  --late-soft: var(--danger-soft);
+  --wait: var(--info);
+  --wait-soft: var(--info-soft);
+  --hold: var(--neutral);
+  --hold-soft: var(--neutral-soft);
 }

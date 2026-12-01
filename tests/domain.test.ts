@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { addWorkingDays } from '../src/lib/dates';
 import { mulberry32 } from '../src/lib/prng';
-import { countTasks, needsHead, projectsAtRed } from '../src/domain/metrics';
+import { countTasks, liveRag, needsHead, projectsAtRed } from '../src/domain/metrics';
+import { canEditProject, canSeeLedger, canSeeProject } from '../src/domain/access';
 import { buildInitialState, defaultSettings, HERO_ACTIVITY_ID, SHOWCASE_PROJECT_ID, template } from '../src/domain/seed';
 import { scheduleTemplate } from '../src/domain/scheduler';
-import { evaluate, propagateRequestDate } from '../src/domain/rules';
+import { dateChangeApprover, evaluate, propagateRequestDate } from '../src/domain/rules';
 import { daysLostByDepartment, plannedVsActualTat } from '../src/domain/ledger';
 import type { DomainState, Project, Request, RuleId, Task } from '../src/domain/types';
 
@@ -105,7 +106,8 @@ describe('rules R1-R6', () => {
   it('R1 fires above 7 days slip, not at 7; red project also routes to head', () => {
     expect(fired(world({ tasks: [task({ forecastDate: '2026-10-24' })] }), 'R1').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ forecastDate: '2026-10-23' })] }), 'R1')).toHaveLength(0);
-    const red = world({ projects: [{ ...project, rag: 'red' }], tasks: [task({ forecastDate: '2026-10-24' })] });
+    // Phase 02: "red" is the effective health (projectHealth), not the stored deck RAG; an approved override makes it red here.
+    const red = world({ projects: [{ ...project, rag: 'red', ragOverride: { rag: 'red', note: '', byId: 'head', at: TODAY } }], tasks: [task({ forecastDate: '2026-10-24' })] });
     expect(fired(red, 'R1').map((e) => e.routedToId)).toEqual(['lead', 'head']);
   });
 
@@ -131,6 +133,9 @@ describe('rules R1-R6', () => {
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-29' })] }), 'R4').map((e) => e.routedToId)).toEqual(['eng']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-26' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-30' })] }), 'R4')).toHaveLength(0);
+    // 7 more days after the leader (24 days): the head as well; not at 23.
+    expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-19' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead', 'head']);
+    expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-20' })] }), 'R4').map((e) => e.routedToId)).toEqual(['lead']);
     expect(fired(world({ tasks: [task({ lastUpdatedAt: '2026-09-01', status: 'DONE' })] }), 'R4')).toHaveLength(0);
   });
 
@@ -145,8 +150,15 @@ describe('rules R1-R6', () => {
     expect(fired(world({ tasks: atLimit }), 'R5')).toHaveLength(0);
   });
 
+  it('date-change approver: team lead inside the milestone; head past it or on a red project', () => {
+    const w = world();
+    expect(dateChangeApprover(w, task(), '2026-10-30')).toBe('lead');
+    expect(dateChangeApprover(w, task(), '2026-10-31')).toBe('head');
+    expect(dateChangeApprover(world({ projects: [{ ...project, rag: 'red' }] }), task(), '2026-10-20')).toBe('head');
+  });
+
   it('R6 fires when OPEN more than 2 working days after raised, not at 2 or once acknowledged', () => {
-    expect(fired(world({ requests: [req()] }), 'R6', '2026-10-15').map((e) => e.routedToId)).toEqual(['dqa-lead']);
+    expect(fired(world({ requests: [req()] }), 'R6', '2026-10-15').map((e) => e.routedToId)).toEqual(['dqa-lead', 'lead']); // + raising TL
     expect(fired(world({ requests: [req()] }), 'R6', '2026-10-14')).toHaveLength(0);
     expect(fired(world({ requests: [req({ status: 'ACKNOWLEDGED' })] }), 'R6', '2026-10-20')).toHaveLength(0);
   });
@@ -217,5 +229,24 @@ describe('stage gate', () => {
     expect(n.stage).not.toBe(p.stage);
     expect(n.nextMilestoneDate).toBe(p.plan!.filter((a) => a.stage === n.stage).map((a) => a.committedEnd).sort().at(-1));
     expect(advanceStage({ ...p, stage: 'MP' }).nextMilestone).toBe('Project closed');
+  });
+});
+
+describe('status colour and access (Q11, Q22)', () => {
+  it('amber within 5 working days of the milestone, red past it, override wins', () => {
+    const t = (f: string) => [task({ committedDate: f, forecastDate: f })];
+    expect(liveRag(project, t('2026-10-20'), TODAY)).toBe('green');
+    expect(liveRag(project, t('2026-10-26'), TODAY)).toBe('amber'); // Fri 30 Oct milestone, Mon 26 is within 5 working days
+    expect(liveRag(project, t('2026-10-31'), TODAY)).toBe('red');
+    expect(liveRag({ ...project, ragOverride: { rag: 'green', note: '', byId: 'lead', at: TODAY } }, t('2026-10-31'), TODAY)).toBe('green');
+  });
+  it('engineers see only projects they are on; other team leads read only', () => {
+    const w = world();
+    const other = { ...project, id: 'p2', teamId: 'dqa', ownerId: 'dqa-lead' };
+    expect(canSeeProject(w, 'eng', project)).toBe(true);
+    expect(canSeeProject(w, 'eng', other)).toBe(false);
+    expect(canSeeProject(w, 'lead', other)).toBe(true);
+    expect(canEditProject(w, 'lead', other)).toBe(false);
+    expect(canSeeLedger(w, 'eng')).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 // Demo clock. Rules are derived from demoToday, so moving the date re-runs them; this also tells people what changed.
 import { evaluate } from '../domain/rules';
 import { addDays, nextWorkingDay } from '../lib/dates';
+import { esc } from '../lib/html';
 import { useStore } from '../store/store';
 import { sendEmail } from './mailer';
 import { notify } from './notifications';
@@ -20,7 +21,7 @@ export function setDate(date: string) {
     sendEmail({
       kind: 'ESCALATION', toIds: [personId], relatedId: list[0].entityId,
       subject: `Escalation (${list.map((e) => e.ruleId).join(', ')}): ${list[0].title}${list.length > 1 ? ` +${list.length - 1} more` : ''}`,
-      html: `<ul>${list.map((e) => `<li><b>${e.ruleId}</b> ${e.title}<br/>${e.detail}</li>`).join('')}</ul>`,
+      html: `<ul>${list.map((e) => `<li><b>${esc(e.ruleId)}</b> ${esc(e.title)}<br/>${esc(e.detail)}</li>`).join('')}</ul>`,
     });
   }
   s.logAction('CLOCK_SET', date, `${fresh.length} new exceptions`);
