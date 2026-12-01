@@ -5,7 +5,7 @@
 import { canSeeLedger, isViewOnly } from '../domain/access';
 import type { DomainState } from '../domain/types';
 
-export type NavIcon = 'labs' | 'tower' | 'portfolio' | 'projects' | 'approvals' | 'requests' | 'teams' | 'team' | 'tasks' | 'workload' | 'ledger' | 'meetings' | 'myday' | 'incoming';
+export type NavIcon = 'dashboard' | 'labs' | 'tower' | 'portfolio' | 'projects' | 'approvals' | 'requests' | 'teams' | 'team' | 'tasks' | 'workload' | 'ledger' | 'meetings' | 'myday' | 'incoming';
 export interface NavItem { to: string; label: string; icon: NavIcon; /** path prefix that also counts as this item (e.g. any /team/…) */ match?: string }
 
 export function navFor(s: Pick<DomainState, 'people' | 'teams'>, personId: string): NavItem[] {
@@ -13,14 +13,17 @@ export function navFor(s: Pick<DomainState, 'people' | 'teams'>, personId: strin
   const team = s.teams.find((t) => t.id === me?.teamId);
   const ledger: NavItem[] = canSeeLedger(s, personId) ? [{ to: '/ledger', label: 'Delay ledger', icon: 'ledger' }] : [];
   const meetings: NavItem = { to: '/meetings', label: 'Meetings', icon: 'meetings' };
+  // Phase 05.1: the central analytics workspace (head, team leads, supporting leads, Management). Leads default to
+  // their own team inside the page; engineers, DQA and the lab lead keep their operational homes.
+  const dashboard: NavItem = { to: '/dashboard', label: 'Dashboard', icon: 'dashboard' };
 
   if (isViewOnly(me))
-    return [{ to: '/portfolio', label: 'Portfolio', icon: 'portfolio' }, { to: '/projects', label: 'Projects', icon: 'projects' }, ...ledger];
+    return [dashboard, { to: '/portfolio', label: 'Portfolio', icon: 'portfolio' }, ...ledger];
 
   if (me?.role === 'HEAD')
-    return [{ to: '/tower', label: 'Control Tower', icon: 'tower' }, { to: '/projects', label: 'Projects', icon: 'projects' },
+    return [{ to: '/tower', label: 'Control Tower', icon: 'tower' }, dashboard, { to: '/projects', label: 'Projects', icon: 'projects' },
       { to: '/approvals', label: 'Approvals', icon: 'approvals' }, { to: '/requests', label: 'Requests', icon: 'requests' },
-      { to: '/team/rac', label: 'Teams', icon: 'teams', match: '/team/' }, { to: '/labs', label: 'Labs', icon: 'labs' }, ...ledger, meetings];
+      { to: '/team/rac', label: 'Teams', icon: 'teams', match: '/team/' }, ...ledger, meetings, { to: '/labs', label: 'Labs', icon: 'labs' }];
 
   if (me?.role === 'TEAM_LEADER' && team && (team.kind === 'model' || team.kind === 'support-rnd')) {
     const base = `/team/${team.id}`;
@@ -33,8 +36,8 @@ export function navFor(s: Pick<DomainState, 'people' | 'teams'>, personId: strin
     if (team.kind === 'support-rnd') // supporting R&D lead: incoming commitments first
       return team.id === 'lab' // the lab lead coordinates test slots
         ? [{ to: '/labs', label: 'Labs', icon: 'labs' }, ws, { to: '/requests?queue=incoming', label: 'Incoming requests', icon: 'incoming' }, tasks, myday, projects, workload]
-        : [ws, { to: '/requests?queue=incoming', label: 'Incoming requests', icon: 'incoming' }, tasks, myday, projects, workload, labs];
-    return [ws, myday, projects, tasks, { to: '/requests', label: 'Requests', icon: 'requests' }, workload, labs, ...ledger, meetings];
+        : [ws, dashboard, { to: '/requests?queue=incoming', label: 'Incoming requests', icon: 'incoming' }, tasks, myday, projects, workload, labs];
+    return [ws, dashboard, myday, projects, tasks, { to: '/requests', label: 'Requests', icon: 'requests' }, workload, ...ledger, meetings, labs];
   }
 
   if (me?.role === 'DEPT_LEAD')

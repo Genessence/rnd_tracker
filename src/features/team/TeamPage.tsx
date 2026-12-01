@@ -2,11 +2,13 @@
 // same page, incoming requests first). View and task filters live in the URL so navigation can deep-link:
 //   ?view=overview|tasks|workload|requests|approvals
 //   Team tasks: &win=overdue|today|week|month|all &project= &stage= &assignee= &status= &priority= &unassigned=1
+import { AlertTriangle, Inbox } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
+import { teamBanner } from '../banners';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar, PageHeader } from '../../app/Shell';
 import {
-  Badge, cx, DatePair, EmptyState, KpiStrip, KpiTile, Panel, PriorityBadge, SectionHeader, Select, StatusDot, table, Tabs, TabsContent,
+  ActionBanner, Badge, cx, DatePair, EmptyState, KpiStrip, KpiTile, Panel, PriorityBadge, SectionHeader, Select, StatusDot, table, Tabs, TabsContent,
   TabsList, TabsTrigger, TASK_STATUS, WaitingChip,
 } from '../../design';
 import { PRIORITIES, PRIORITY_LABEL, STAGE_LABEL, type Person, type Priority, type StageCode, type TaskStatus } from '../../domain/types';
@@ -138,14 +140,42 @@ export function TeamPage() {
           </>
         }
       />
-      <KpiStrip label="Team KPIs" className="mb-6">
-        {support && <KpiTile label="Incoming requests" value={incomingOpen} tone={incomingOpen ? 'wait' : 'default'} onClick={() => go('requests')} />}
-        <KpiTile label="Projects" value={lists.projects.length} onClick={() => navigate(`/projects?team=${team.id}`)} />
-        <KpiTile label="Overdue work" value={lists.overdue.length} tone={lists.overdue.length ? 'late' : 'default'} onClick={() => go('tasks', { win: 'overdue' })} />
-        <KpiTile label="Blocked work" value={lists.blocked.length} tone={lists.blocked.length ? 'risk' : 'default'} onClick={() => go('tasks', { win: 'all', status: 'BLOCKED' })} />
-        <KpiTile label="Pending approvals" value={lists.approvals.length} tone={lists.approvals.length ? 'risk' : 'default'} onClick={() => go('approvals')} />
-        <KpiTile label="Unassigned work" value={lists.unassigned.length} tone={lists.unassigned.length ? 'risk' : 'default'} onClick={() => go('tasks', { win: 'all', unassigned: '1' })} />
-      </KpiStrip>
+      {(() => {
+        // Phase 05.1: one banner from the same Needs attention queue, shown to the team's own lead only.
+        const b = me?.teamId === team.id ? teamBanner(data.queue.map((q) => q.kind), support) : null;
+        if (!b) return null;
+        const review = () => {
+          if (support && b.action === 'Review incoming requests') { go('requests'); return; }
+          go('overview');
+          requestAnimationFrame(() => document.getElementById('needs-attention')?.scrollIntoView({ block: 'start' }));
+        };
+        return <ActionBanner className="mb-4" tone={b.tone} icon={b.tone === 'danger' ? AlertTriangle : Inbox} title={b.title} detail={b.detail} action={{ label: b.action, onClick: review }} />;
+      })()}
+      {(() => {
+        // Phase 05.1: the same pattern as the head's Control Tower. The action count comes first and is emphasised;
+        // every tile has a one-line hint, a semantic value colour when non-zero, and shows which list is open.
+        const q = data.queue.length;
+        const urgent = data.queue.some((x) => x.kind === 'overdue' || x.kind === 'overload');
+        const tasks = view === 'tasks';
+        const tone = (n: number, t: 'late' | 'risk' | 'wait') => (n ? t : 'default');
+        const attention = () => { go('overview'); requestAnimationFrame(() => document.getElementById('needs-attention')?.scrollIntoView({ block: 'start' })); };
+        return (
+          <KpiStrip label="Team KPIs" className="mb-6">
+            <KpiTile label="Needs attention" value={q} tone={q ? (urgent ? 'late' : 'risk') : 'ok'} emphasis={q > 0} selected={view === 'overview'}
+              onClick={attention} hint={q ? 'Items waiting for you' : 'Nothing waiting'} />
+            {support && <KpiTile label="Incoming requests" value={incomingOpen} tone={tone(incomingOpen, 'wait')} selected={view === 'requests'} onClick={() => go('requests')} hint="Open, to your team" />}
+            <KpiTile label="Overdue work" value={lists.overdue.length} tone={tone(lists.overdue.length, 'late')} selected={tasks && filter.win === 'overdue'}
+              onClick={() => go('tasks', { win: 'overdue' })} hint="Past its forecast date" />
+            <KpiTile label="Blocked work" value={lists.blocked.length} tone={tone(lists.blocked.length, 'risk')} selected={tasks && filter.status === 'BLOCKED'}
+              onClick={() => go('tasks', { win: 'all', status: 'BLOCKED' })} hint="Waiting on another team" />
+            <KpiTile label="Pending approvals" value={lists.approvals.length} tone={tone(lists.approvals.length, 'risk')} selected={view === 'approvals'}
+              onClick={() => go('approvals')} hint="Routed to the team lead" />
+            <KpiTile label="Unassigned work" value={lists.unassigned.length} tone={tone(lists.unassigned.length, 'risk')} selected={tasks && filter.unassigned}
+              onClick={() => go('tasks', { win: 'all', unassigned: '1' })} hint="Needs an owner" />
+            <KpiTile label="Projects" value={lists.projects.length} onClick={() => navigate(`/projects?team=${team.id}`)} hint="Owned by the team" />
+          </KpiStrip>
+        );
+      })()}
 
       <Tabs value={view} onValueChange={(v) => go(v as TeamView)}>
         <TabsList label="Team views" className="mb-6">
@@ -160,7 +190,7 @@ export function TeamPage() {
           {support && incoming(true)}
           <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
             <div className="flex min-w-0 flex-col gap-6">
-              <NeedsAttention queue={data.queue} candidates={data.members} go={go} />
+              <div id="needs-attention" className="scroll-mt-20"><NeedsAttention queue={data.queue} candidates={data.members} go={go} /></div>
               {portfolio}
               {tasksPanel(true)}
             </div>
@@ -298,6 +328,7 @@ function TeamTasks({ items, members, filter: f, patch, today, compact }: {
 
 function Workload({ rows, onPick, compact, selected }: { rows: WorkloadRow[]; onPick: (personId: string) => void; compact?: boolean; selected?: string }) {
   const cap = useStore((s) => s.settings.r5WeeklyCapacity);
+  const r5 = useStore((s) => s.settings.r5LoadPct) / 100; // R5 overload threshold (existing rule)
   return (
     <Panel title="Workload this week" aria-label="Workload">
       <div className={table.wrap}>
@@ -325,9 +356,9 @@ function Workload({ rows, onPick, compact, selected }: { rows: WorkloadRow[]; on
                     {hasWork ? (
                       <span className="flex items-center gap-2" title={over ? 'Over weekly capacity' : undefined}>
                         <span aria-hidden className={cx('h-1.5 shrink-0 overflow-hidden rounded-full bg-surface-active', compact ? 'w-10' : 'w-16')}>
-                          <span className={cx('block h-full', over ? 'bg-danger' : points > cap * 0.8 ? 'bg-warning' : 'bg-foreground-secondary')} style={{ width: `${Math.min(100, (points / cap) * 100)}%` }} />
+                          <span className={cx('block h-full', points > cap * r5 ? 'bg-danger-indicator' : over ? 'bg-warning-indicator' : 'bg-success-indicator')} style={{ width: `${Math.min(100, (points / cap) * 100)}%` }} />
                         </span>
-                        <span className={cx('tabular-nums', over ? 'text-danger' : 'text-foreground-secondary')}>{points}/{cap}</span>
+                        <span className={cx('tabular-nums', points > cap * r5 ? 'text-danger' : over ? 'text-warning' : 'text-foreground-secondary')}>{points}/{cap}</span>
                       </span>
                     ) : <span className="text-foreground-secondary">No work logged</span>}
                   </td>

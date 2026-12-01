@@ -30,7 +30,9 @@ export const DEMO = {
   tooling: 'prj-structure-07', infra: 'prj-lab-06',
 } as const;
 
-type Cfg = { id: string; stage: RailStage | 'TOOLING' | 'INFRA'; end: string; incharge: string; members: string[]; templateId: 'FULL_NPD' | 'TOOLING' | 'INFRA' };
+/** `slack`: the stage's work is planned to finish this many working days before `end`, the committed milestone (an
+ *  on-track project has room before its commitment; health turns amber only inside the last 5 working days, Q11). */
+type Cfg = { id: string; stage: RailStage | 'TOOLING' | 'INFRA'; end: string; incharge: string; members: string[]; templateId: 'FULL_NPD' | 'TOOLING' | 'INFRA'; slack?: number };
 const PLANNED: Cfg[] = [
   { id: DEMO.sac, templateId: 'FULL_NPD', stage: 'DV', end: '2026-10-28', incharge: 'p-suraj-mehta', members: ['p-sashi', 'p-sanjeev-kumar'] },
   { id: DEMO.gateDqa, templateId: 'FULL_NPD', stage: 'DV', end: '2026-10-23', incharge: 'p-nishu-kumar', members: ['p-krishna-rawat', 'p-gurjant-singh'] },
@@ -39,6 +41,11 @@ const PLANNED: Cfg[] = [
   { id: DEMO.overdue, templateId: 'FULL_NPD', stage: 'PROTO', end: '2026-10-08', incharge: 'p-krishna-rawat', members: ['p-gaurav-negi-cac', 'p-nishu-kumar'] },
   { id: DEMO.tooling, templateId: 'TOOLING', stage: 'TOOLING', end: '2026-10-29', incharge: 'p-mohd-adnan', members: ['p-saurav-jha'] },
   { id: DEMO.infra, templateId: 'INFRA', stage: 'INFRA', end: '2026-11-20', incharge: 'p-deepak-kumar', members: [] },
+  // On-track examples (Phase 05.1): committed milestones from the 13 Oct deck, stage work planned with slack before them.
+  { id: 'prj-apwd-06', templateId: 'FULL_NPD', stage: 'PROTO', end: '2026-11-27', slack: 8, incharge: 'p-manoj-kainwal', members: [] },
+  { id: 'prj-duct-09', templateId: 'FULL_NPD', stage: 'PP', end: '2026-12-04', slack: 8, incharge: 'p-shivani-sharma', members: ['p-gaurav-kulkarni-duct'] },
+  { id: 'prj-lab-02', templateId: 'INFRA', stage: 'INFRA', end: '2026-11-27', slack: 6, incharge: 'p-deepak-kumar', members: [] },
+  { id: 'prj-lab-04', templateId: 'INFRA', stage: 'INFRA', end: '2026-12-04', slack: 8, incharge: 'p-deepak-kumar', members: [] },
 ];
 export const DEMO_SCHEDULED_IDS = PLANNED.map((c) => c.id);
 
@@ -62,7 +69,8 @@ const trackProgress = (plan: PlanActivity[], today: string) => plan.map((a) =>
 function scheduled(p: Project, c: Cfg, leaderId: string, today: string): Project {
   const owners: PlanOwners = { leaderId, inchargeId: c.incharge, memberIds: c.members, sourcingId: 'p-sourcing-lead' };
   const t = getTemplate(c.templateId)!;
-  const raw = scheduleTemplate(c.templateId === 'FULL_NPD' ? seedTemplate : t.template, { stage: c.stage as RailStage, endDate: c.end }, owners);
+  const workEnd = c.slack ? addWorkingDays(c.end, -c.slack) : c.end;
+  const raw = scheduleTemplate(c.templateId === 'FULL_NPD' ? seedTemplate : t.template, { stage: c.stage as RailStage, endDate: workEnd }, owners);
   let plan = c.templateId === 'FULL_NPD' ? applyProgress(raw, c.stage as RailStage, today) : trackProgress(raw, today);
   // The template's proportional layout ignores the DV dependency durations; align the generated (synthetic) dates of
   // open DV work with the engine so the demo starts consistent (baseline = committed = forecast, nothing slipping).
@@ -74,7 +82,8 @@ function scheduled(p: Project, c: Cfg, leaderId: string, today: string): Project
     });
   }
   const stages = t.stages.map((x) => x.code);
-  const stagePlan = deriveStagePlan(plan, stages);
+  // With slack, the current stage's committed and baseline end is the milestone itself, after the planned work.
+  const stagePlan = deriveStagePlan(plan, stages).map((e) => (c.slack && e.stage === c.stage ? { ...e, committedEnd: c.end, baselineEnd: c.end } : e));
   const groups = t.stages[0].groups.map((g) => g.name.replace(/\s+/g, ' ').trim());
   const firstOpen = plan.find((a) => a.status !== 'DONE');
   const trackStep = c.templateId === 'FULL_NPD' ? undefined : Math.max(0, groups.indexOf(firstOpen?.subStage ?? groups[0]));

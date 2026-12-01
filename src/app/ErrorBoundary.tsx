@@ -19,6 +19,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="mx-auto flex max-w-md flex-col items-start gap-3">
           <h1 className="text-section text-foreground">This page could not be shown</h1>
           <p className="text-body text-foreground-secondary">Reload the page or return to your workspace. Demo data is not changed.</p>
+          {import.meta.env.DEV && <pre className="max-w-full whitespace-pre-wrap break-words rounded-input border border-border bg-surface p-2 font-mono text-meta text-foreground-secondary">{this.state.error.message}</pre>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={button('primary')} onClick={() => window.location.reload()}>Reload page</button>
             <button type="button" className={button('secondary')} onClick={() => go(`#${this.props.home}`)}>Return to workspace</button>

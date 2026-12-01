@@ -457,3 +457,31 @@ Most screens mix both data kinds; the dominant one is stated.
 - **Data:** n/a (navigation).
 - **Product documentation:** responsive layout.
 - **Executive presentation:** "laptop first, phone second".
+
+## Phase 05.1 update (Light and Dark)
+
+Folder `docs/collateral/phase05_1/`: 21 screens × 2 themes, 1600×900, real application states after a fresh reset (demo date 13 Oct 2026). Capture: `npx playwright test -c playwright.collateral.config.ts tests/collateral/capture051.spec.ts`. Data: imported 13 Oct deck records plus the labelled Phase 05 demo layer; Dashboard figures are calculated live (no trends fabricated). These supersede the Phase 05 captures of the Control Tower (01, 02, 27), Portfolio (11) and analytics sections where colours or layout changed; the Phase 05 set remains valid for workflow screens.
+
+| Files | Screen | Persona | Route | What it shows |
+|---|---|---|---|---|
+| `01_control_tower_light.png` / `01_control_tower_dark.png` | Control Tower | R&D head | `#/tower` | Decision-first Tower: Needs action banner (danger: milestone risks), emphasised Needs action KPI, inbox |
+| `02_decision_drawer_light.png` / `02_decision_drawer_dark.png` | Decision drawer | R&D head | `#/tower` | Milestone risk detail with responsibility and actions |
+| `03_dashboard_overview_light.png` / `03_dashboard_overview_dark.png` | Dashboard · Overview | R&D head | `#/dashboard` | Health KPIs with green on-track, ring, stage bars, health by team |
+| `04_dashboard_delivery_light.png` / `04_dashboard_delivery_dark.png` | Dashboard · Delivery | R&D head | `#/dashboard?tab=delivery` | Project-scope delivery counts, milestone table, no-data on-time closure, deck task counts |
+| `05_dashboard_dependencies_light.png` / `05_dashboard_dependencies_dark.png` | Dashboard · Dependencies | R&D head | `#/dashboard?tab=dependencies` | Request phases, root-cause vs gross delay by department, blocker ageing, commitment reliability |
+| `06_dashboard_resources_light.png` / `06_dashboard_resources_dark.png` | Dashboard · Resources | R&D head | `#/dashboard?tab=resources` | Capacity green/amber/red (R5), load by team and person, lab bookings + deck history |
+| `07_dashboard_governance_light.png` / `07_dashboard_governance_dark.png` | Dashboard · Governance | R&D head | `#/dashboard?tab=governance` | Gates, deliverable status, revisions, recovery plans, turnaround, upcoming milestones |
+| `08_projects_list_light.png` / `08_projects_list_dark.png` | Projects list | R&D head | `#/projects` | Health labels incl. Delayed; plan-backed green stage rails |
+| `09_projects_board_light.png` / `09_projects_board_dark.png` | Projects board | R&D head | `#/projects` | Board columns with semantic health |
+| `10_portfolio_timeline_light.png` / `10_portfolio_timeline_dark.png` | Portfolio timeline | R&D head | `#/projects` | Completed stages green, current blue |
+| `11_project_gantt_light.png` / `11_project_gantt_dark.png` | Project Gantt | R&D head | `#/projects/prj-rac-01?tab=timeline` | Done bars green, theme-aware connectors |
+| `12_delay_ledger_light.png` / `12_delay_ledger_dark.png` | Delay ledger | R&D head | `#/ledger` | Recharts in both themes |
+| `13_request_drawer_light.png` / `13_request_drawer_dark.png` | Request drawer | R&D head | `#/requests?id=req-tdodu-sw` | Shared request, stepper colours |
+| `14_appearance_menu_light.png` / `14_appearance_menu_dark.png` | Appearance menu | R&D head | `sidebar` | Light / Dark / System |
+| `15_team_workspace_light.png` / `15_team_workspace_dark.png` | Team workspace | RAC team leader | `#/team/rac` | Intervention banner, KPI strip, workload colours |
+| `16_engineer_my_day_light.png` / `16_engineer_my_day_dark.png` | My Day | RAC engineer | `#/my-day` | Overdue banner |
+| `17_work_item_drawer_light.png` / `17_work_item_drawer_dark.png` | Work-item drawer | RAC engineer | `#/my-day` | Drawer in theme |
+| `18_supporting_lead_light.png` / `18_supporting_lead_dark.png` | Supporting lead workspace | Electronics software lead | `#/team/electronics` | "Requests awaiting your response" banner |
+| `19_dqa_approvals_light.png` / `19_dqa_approvals_dark.png` | DQA approvals | DQA approver | `#/approvals` | "Approvals pending" banner |
+| `20_lab_calendar_light.png` / `20_lab_calendar_dark.png` | Lab calendar | Lab lead | `#/labs` | Booking-conflict banner |
+| `21_management_dashboard_light.png` / `21_management_dashboard_dark.png` | Management Dashboard | Management | `#/dashboard` | Read-only analytical home |

@@ -54,7 +54,7 @@ export const MOM_STATUS: Record<Mom['status'], S> = {
 export const RAG_STATUS: Record<Rag, S> = {
   green: { label: 'On track', tone: 'success' },
   amber: { label: 'At risk', tone: 'warning' },
-  red: { label: 'Red', tone: 'danger' },
+  red: { label: 'Delayed', tone: 'danger' },
 };
 export const RAG_LABEL: Record<Rag, string> = { green: RAG_STATUS.green.label, amber: RAG_STATUS.amber.label, red: RAG_STATUS.red.label };
 /** Manual priority (not calculated risk). Only Urgent and High get an indicator; Normal and Low show nothing. */
@@ -165,14 +165,20 @@ export function stageRailModel({ stage, trackStep = 0, onHold = false, stopped =
       state = st === 'current' ? now : st === 'completed' && skipped.includes(key) ? 'skipped' : st;
     }
     const into = state === 'merged' ? plan?.find((e) => e.stage === key)?.mergedInto : undefined;
-    return { ...s, state, ...(into ? { mergedInto: into } : {}), tip: `${s.label}: ${into ? `Merged into ${STAGE_LABEL[into]}` : STAGE_STATE_LABEL[state]}` };
+    // Without a stage plan, "completed" is only inferred from the current stage: shown neutral and said so.
+    const inferred = state === 'completed' && !plan;
+    return { ...s, state, inferred, ...(into ? { mergedInto: into } : {}),
+      tip: `${s.label}: ${into ? `Merged into ${STAGE_LABEL[into]}` : inferred ? 'Passed (from the project stage; no plan record)' : STAGE_STATE_LABEL[state]}` };
   });
   const summary = `Stage: ${name}. ${segments.map((s) => `${s.label} ${s.mergedInto ? `merged into ${STAGE_LABEL[s.mergedInto]}` : STAGE_STATE_LABEL[s.state].toLowerCase()}`).join(', ')}`;
   return { name, base, flag, segments, track: !!track, summary };
 }
 
-const SEGMENT: Record<StageState, string> = {
-  completed: 'border-foreground-secondary bg-foreground-secondary text-primary-foreground',
+const SEGMENT: Record<StageState | 'passed', string> = {
+  // Phase 05.1: completion backed by the stage plan (gate closed in the record) is green; a stage passed only
+  // according to the imported deck stage (no plan) stays neutral, so history is never claimed without data.
+  completed: 'border-success-indicator bg-success-indicator text-primary-foreground',
+  passed: 'border-foreground-secondary bg-foreground-secondary text-primary-foreground',
   current: 'border-info bg-info text-primary-foreground',
   upcoming: 'border-border bg-surface text-foreground-tertiary',
   skipped: 'border-dashed border-border-strong bg-surface text-foreground-tertiary line-through',
@@ -195,7 +201,7 @@ export function StageRail(props: StageRailProps) {
       className={clsx(
         'flex items-center justify-center rounded border',
         sm ? 'h-1.5 w-6' : clsx('h-6 px-1 text-meta font-medium', m.track ? 'min-w-[72px]' : 'min-w-[44px]'),
-        SEGMENT[s.state],
+        SEGMENT[s.inferred ? 'passed' : s.state],
       )}
     >
       {!sm && (s.mergedInto ? `${s.label} → ${STAGE_LABEL[s.mergedInto]}` : s.label)}
@@ -274,13 +280,24 @@ export interface KpiTileProps {
   delta?: number;
   goodWhen?: 'up' | 'down';
   spark?: number[];
-  tone?: 'default' | 'late' | 'risk' | 'wait' | 'accent';
+  /** Semantic value colour (Phase 05.1): only when the metric has a clear business meaning. ok = success (on track,
+   *  completed, resolved), risk = warning, late = danger, wait = info. Neutral metrics stay 'default'. */
+  tone?: 'default' | 'ok' | 'late' | 'risk' | 'wait' | 'accent';
   hint?: ReactNode;
   onClick?: () => void;
+  /** Link-style drill-down (renders <a>); prefer over onClick when the target is a route. */
+  href?: string;
+  /** The tile whose list is showing (aria-current). */
+  selected?: boolean;
+  /** The first thing to look at: a 3px semantic bar on top (e.g. Needs action when non-zero). */
+  emphasis?: boolean;
   className?: string;
 }
 const KPI_TONE: Record<NonNullable<KpiTileProps['tone']>, string> = {
-  default: 'text-foreground', late: 'text-danger', risk: 'text-warning', wait: 'text-info', accent: 'text-foreground',
+  default: 'text-foreground', ok: 'text-success', late: 'text-danger', risk: 'text-warning', wait: 'text-info', accent: 'text-foreground',
+};
+const KPI_BAR: Record<NonNullable<KpiTileProps['tone']>, string> = {
+  default: 'bg-foreground', ok: 'bg-success-indicator', late: 'bg-danger-indicator', risk: 'bg-warning-indicator', wait: 'bg-info-indicator', accent: 'bg-foreground',
 };
 
 function Sparkline({ values }: { values: number[] }) {
@@ -296,15 +313,20 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 /** Label, value, optional delta pill and hint. Place inside KpiStrip. */
-export function KpiTile({ label, value, delta, goodWhen = 'down', spark, tone = 'default', hint, onClick, className }: KpiTileProps) {
+export function KpiTile({ label, value, delta, goodWhen = 'down', spark, tone = 'default', hint, onClick, href, selected, emphasis, className }: KpiTileProps) {
   const good = delta !== undefined && delta !== 0 && (delta < 0) === (goodWhen === 'down');
-  const Tag = onClick ? 'button' : 'div';
+  const Tag = href ? 'a' : onClick ? 'button' : 'div';
+  const live = !!(href || onClick);
   return (
     <Tag
-      type={onClick ? 'button' : undefined}
+      type={onClick && !href ? 'button' : undefined}
+      href={href}
       onClick={onClick}
-      className={clsx('flex h-full min-w-0 flex-col gap-1 bg-surface px-4 py-3 text-left', onClick && 'transition-colors hover:bg-surface-hover', className)}
+      aria-current={selected ? 'true' : undefined}
+      className={clsx('relative flex h-full min-w-0 flex-col gap-1 bg-surface px-4 py-3 text-left',
+        live && 'cursor-pointer transition-colors hover:bg-surface-hover', selected && 'bg-surface-active hover:bg-surface-active', className)}
     >
+      {emphasis && <span aria-hidden className={clsx('absolute inset-x-0 top-0 h-[3px]', KPI_BAR[tone])} />}
       <span className="truncate text-table text-foreground-secondary">{label}</span>
       <span className="flex items-center gap-2">
         <span className={clsx('text-kpi tabular-nums', KPI_TONE[tone])}>{value}</span>

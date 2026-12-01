@@ -315,3 +315,12 @@ Not built; listed so that nobody mistakes the POC for them.
 - Export is CSV and PPTX, not native .xlsx.
 - Open client questions: amber threshold days, TL visibility of other teams, ledger visibility, Project Incharge / PMO role, tick vs file for deliverables, template per product type, authoritative escalation list, co-approver matrix, conditional-go policy, stage-merge rules, stopped-project reopening, positioning against Microsoft Planner / Power BI.
 - Known display issues at capture time: see `docs/collateral/SCREENSHOT_INDEX.md` notes (03 / 25 "Recovery plan" label on a corrective task; 20 "Previous decisions" date).
+
+## Phase 05.1 update
+
+- **Appearance:** Light / Dark / System (sidebar), a per-browser preference; one token set with a dark variant (`src/design/tokens.css`, `src/app/theme.ts`). INTERACTIVE.
+- **Semantic colour:** success (on track, completed, approved), warning (at risk, pending), danger (delayed, overdue, overload), info (in progress, current), neutral (on hold, unknown, no schedule); contrast measured in both themes (`docs/PHASE_05_1_REPORT.md` §14). Unknown health is never green; stage completion is green only when the stage plan records it.
+- **Dashboard** (`#/dashboard`, `src/features/dashboard/*`): Overview, Delivery, Dependencies, Resources, Governance for the head, team leads (own team), supporting leads and Management (home). Every figure derives from shared state; drill-downs open lists with the same counts; no historical trends are invented (no-data states). Definitions: `docs/DASHBOARD_ANALYTICS.md`; relocation: `docs/KPI_INVENTORY.md`. Tests: `tests/phase051.test.ts`, `tests/e2e/phase051.spec.ts`. Screenshots: `phase05_1/03–07, 21`.
+- **Control Tower** is decision-first: a Needs action banner counted from the grouped queue, Needs action / Following up / Resolved, then the inbox. Portfolio analytics moved to the Dashboard; the Portfolio is project exploration only.
+- **Action banners** on Team workspace, My Day, Approvals and Labs (`src/features/banners.ts`); none for Management.
+- **Production consideration:** user-level appearance preference would be stored with the user profile; analytics would need a reporting store with history for trends.

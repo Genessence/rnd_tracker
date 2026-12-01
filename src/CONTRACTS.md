@@ -67,3 +67,10 @@ Domain: `src/domain/metrics.ts` (counts), `rules.ts` (`evaluate`, `headId`, `lea
 - Store: `removeEvidence`, `replaceEvidence`; `DecideOpts.rework` (Recycle); approved activity extensions propagate (`applyExtension` → `propagatePlan`); corrective-task dedupe and close-on-approval; `updateProjectDraft` keeps model names.
 - Domain: `deliverables.ts` `activeEvidence`, `withdrawEvidence`, `BEFORE_TRACKING`; `Evidence.submittedRev/supersededAt`; DeliverableEvent `EVIDENCE_REMOVED | EVIDENCE_SUPERSEDED | REWORK`.
 - UI: `ReworkPicker` (gate), `ErrorBoundary` (app), lazy routes in `App.tsx`; GateWorkspace takes `stageFilter` from the header inspector.
+
+## Phase 05.1 additions (docs/PHASE_05_1_REPORT.md)
+- Theme: `src/app/theme.ts` (`readAppearance`, `setAppearance`, `resolveTheme`, `applyTheme`, `initTheme`, `useAppearance`), key `rd-appearance`; dark tokens in `tokens.css`; `AppearanceMenu` in `Shell.tsx`.
+- Tokens: `--{family}-indicator`, `--border-kpi`, `--logo-plate`; Tailwind `bg-success-indicator`, `border-border-kpi` etc.
+- Primitives: `ActionBanner`; `KpiTile` `tone: 'ok'`, `href`, `selected`, `emphasis`. `RAG_STATUS.red.label` is now "Delayed". `stageRailModel` segments carry `inferred`.
+- Rows: `healthBucket`, `HEALTH_BUCKETS`; `filterRows` health uses buckets (deck-only = unknown; held excluded from colours).
+- Dashboard: route `/dashboard` (access head, view-only, TEAM_LEADER), `src/features/dashboard/{DashboardPage,model,analytics}`. Banners: `src/features/banners.ts`; Tower `bannerModel`. `portfolioKpis` removed (use `healthCounts`).

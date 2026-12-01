@@ -1,33 +1,29 @@
-// #/tower: the head's decision screen. What needs my decision, which milestones are threatened, what happened to my
-// previous decisions. Secondary portfolio metrics sit collapsed below. Wording and actions: src/domain/describe.ts.
+// #/tower: the head's decision screen, decision-first (Phase 05.1). Action banner, decision KPIs (Needs action,
+// Following up, Resolved), the decision inbox and its drawer. Portfolio analytics live on the Dashboard.
+// Wording and actions: src/domain/describe.ts.
 import { ReworkPicker } from '../gate/ReworkPicker';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import * as HoverCard from '@radix-ui/react-hover-card';
-import { CalendarPlus, Check, ChevronRight, CornerUpLeft, Download, FileSpreadsheet, MoreHorizontal, Presentation, UserPlus, Bell, CalendarCheck, Reply, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CalendarPlus, Check, ChevronRight, Inbox, CornerUpLeft, Download, FileSpreadsheet, MoreHorizontal, Presentation, UserPlus, Bell, CalendarCheck, Reply, ShieldCheck } from 'lucide-react';
 import { AddTaskButton, NewProjectButton } from '../project/LeadActions';
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '../../app/Shell';
-import { Badge, button, cx, IconButton, DECISION_STATUS, EXCEPTION_ACTION_LABEL, field, GATE_OUTCOME, KpiStrip, KpiTile, Panel, RULE_LABEL, RULE_TONE, Segmented, SimulatedTag, StatusDot, table, Tabs, TabsContent, TabsList, TabsTrigger, type KpiTileProps } from '../../design';
-import { countTasks, dateChangesByProject, momActions, needsHead, reviewsDue, topBlockers } from '../../domain/metrics';
+import { ActionBanner, Badge, button, cx, IconButton, DECISION_STATUS, EXCEPTION_ACTION_LABEL, field, GATE_OUTCOME, KpiStrip, KpiTile, RULE_LABEL, RULE_TONE, Segmented, SimulatedTag, StatusDot, table, Tabs, TabsContent, TabsList, TabsTrigger } from '../../design';
 import { check } from '../../domain/access';
-import { milestoneImpact, projectsRedNow } from '../../domain/health';
 import { findWorkItem } from '../../domain/workitems';
 import { openWorkItem } from '../../store/ui';
 import { evaluate, groupInbox, headId, type InboxGroup } from '../../domain/rules';
 import { categoryOf, describeException, describeGroup, INBOX_FILTER_LABEL, INBOX_FILTERS, type DescribeState, type InboxFilter } from '../../domain/describe';
 import { PHASE_LABEL, requestPhase } from '../../domain/requests';
-import { ASK_LABEL, STAGE_LABEL, type Exception, type ExceptionAction, type Project } from '../../domain/types';
+import { ASK_LABEL, type Exception, type ExceptionAction } from '../../domain/types';
 import { addWorkingDays, fmtLong, fmtShort } from '../../lib/dates';
 import { scheduleMeeting } from '../../sim/teams';
-import { AGE_BUCKETS, blockerHeatmap, shortTeam, topLoad, useHealthMap, useInbox, useKpis } from '../../store/selectors';
+import { shortTeam, useInbox } from '../../store/selectors';
 import { useStore, type ClearedException, type DecideOpts } from '../../store/store';
-import { useProjectRows } from '../project/views/rows';
-import { ProjectBoard } from '../project/views/ProjectBoard';
 import { toast } from '../../store/toast';
 import { DecisionDrawer, reportBulk, signed, type Selection } from './DecisionDrawer';
 
-type View = 'needs' | 'following' | 'resolved' | 'red';
+type View = 'needs' | 'following' | 'resolved';
 
 function useDescribeState(): DescribeState {
   const tasks = useStore((s) => s.tasks);
@@ -48,80 +44,73 @@ function useHeadInbox() {
   return useMemo(() => ({ open: open.filter((e) => e.routedToId === head), following: following.filter((e) => e.routedToId === head) }), [open, following, head]);
 }
 
-function useRedProjects(ds: DescribeState) {
-  const health = useHealthMap();
-  return useMemo(() => ds.projects.filter((p) => health.get(p.id)?.effective === 'red')
-    .map((p) => ({ p, impact: milestoneImpact(p, ds) }))
-    .sort((a, b) => (b.impact.varianceDays ?? -1e9) - (a.impact.varianceDays ?? -1e9)), [ds, health]);
-}
-
 export function TowerPage() {
   const today = useStore((s) => s.demoToday);
   const ds = useDescribeState();
   const { open, following } = useHeadInbox();
   const groups = useMemo(() => groupInbox(open, ds), [open, ds]);
   const cat = (g: InboxGroup) => categoryOf(g.lead, ds.decisions);
-  const red = useRedProjects(ds);
+  const resolved = useResolvedRows(ds);
   const [view, setView] = useState<View>('needs');
   const [filter, setFilter] = useState<InboxFilter>('ALL');
   const [sel, setSel] = useState<Selection | null>(null);
   const cleared = useStore((s) => s.clearedExceptions);
-  const gates = groups.filter((g) => cat(g) === 'GATES').length;
+  const inbox = useRef<HTMLElement>(null);
   const go = (v: View, f: InboxFilter = 'ALL') => { setView(v); setFilter(f); setSel(null); };
-  const tiles: { label: string; value: number; on: boolean; pick: () => void; tone?: KpiTileProps['tone'] }[] = [
-    { label: 'Needs action', value: groups.length, on: view === 'needs' && filter === 'ALL', pick: () => go('needs') },
-    { label: 'Following up', value: following.length, on: view === 'following', pick: () => go('following') },
-    { label: 'Red projects', value: red.length, on: view === 'red', pick: () => go('red'), tone: red.length ? 'late' : 'default' },
-    { label: 'Gate reviews', value: gates, on: view === 'needs' && filter === 'GATES', pick: () => go('needs', 'GATES') },
-  ];
+  const by = (f: InboxFilter) => groups.filter((g) => cat(g) === f).length;
+  const review = () => { go('needs'); inbox.current?.scrollIntoView({ block: 'start' }); inbox.current?.focus({ preventScroll: true }); };
   return (
     <>
       <PageHeader title="Control Tower" subtitle={<span className="tabular-nums">{fmtLong(today)}</span>} actions={<><ExportMenu /><AddTaskButton /><NewProjectButton /></>} />
       <div className="flex flex-col gap-6">
+        <NeedsActionBanner groups={groups.length} milestones={by('MILESTONE')} dates={by('DATES')} gates={by('GATES')} resource={by('RESOURCE')} other={by('OTHER')} onReview={review} />
         <KpiStrip label="Decision summary">
-          {tiles.map((t) => (
-            <div key={t.label} className="h-full bg-surface" aria-current={t.on ? 'true' : undefined}>
-              <KpiTile label={t.label} value={t.value} tone={t.tone} onClick={t.pick} className={cx('w-full', t.on && 'bg-surface-active hover:bg-surface-active')} />
-            </div>
-          ))}
+          <KpiTile label="Needs action" value={groups.length} tone={groups.length ? (by('MILESTONE') ? 'late' : 'risk') : 'ok'} emphasis={groups.length > 0}
+            selected={view === 'needs' && filter === 'ALL'} onClick={() => go('needs')} hint={groups.length ? 'Decisions waiting for you' : 'Nothing waiting'} />
+          <KpiTile label="Following up" value={following.length} tone={following.length ? 'risk' : 'default'} selected={view === 'following'} onClick={() => go('following')} hint="Decided, problem still open" />
+          <KpiTile label="Resolved" value={resolved.length} tone={resolved.length ? 'ok' : 'default'} selected={view === 'resolved'} onClick={() => go('resolved')} hint="Decisions now history" />
         </KpiStrip>
-        <section aria-label="Decision inbox" className="card min-w-0">
+        <section ref={inbox} tabIndex={-1} aria-label="Decision inbox" className="card min-w-0 scroll-mt-20 focus:outline-none">
           <Tabs value={view} onValueChange={(v) => go(v as View)}>
             <TabsList label="Inbox view" className="px-4">
               <TabsTrigger value="needs">Needs action <Count n={groups.length} /></TabsTrigger>
               <TabsTrigger value="following">Following up <Count n={following.length} /></TabsTrigger>
-              <TabsTrigger value="resolved">Resolved</TabsTrigger>
-              <TabsTrigger value="red">Red projects <Count n={red.length} /></TabsTrigger>
+              <TabsTrigger value="resolved">Resolved <Count n={resolved.length} /></TabsTrigger>
             </TabsList>
             <TabsContent value="needs">
               <div className="overflow-x-auto border-b border-border px-4 py-3">
                 <Segmented label="Filter decisions" value={filter} onChange={setFilter}
-                  options={INBOX_FILTERS.map((f) => ({ value: f, label: <>{INBOX_FILTER_LABEL[f]}<span className="ml-1.5 tabular-nums text-foreground-tertiary">{f === 'ALL' ? groups.length : groups.filter((g) => cat(g) === f).length}</span></> }))} />
+                  options={INBOX_FILTERS.map((f) => ({ value: f, label: <>{INBOX_FILTER_LABEL[f]}<span className="ml-1.5 tabular-nums text-foreground-tertiary">{f === 'ALL' ? groups.length : by(f)}</span></> }))} />
               </div>
               <NeedsAction groups={filter === 'ALL' ? groups : groups.filter((g) => cat(g) === filter)} ds={ds} selected={sel?.lead.id} onSelect={setSel} />
             </TabsContent>
             <TabsContent value="following"><FollowingUp list={following} ds={ds} selected={sel?.lead.id} onSelect={setSel} /></TabsContent>
-            <TabsContent value="resolved"><Resolved ds={ds} /></TabsContent>
-            <TabsContent value="red"><RedProjectsTable rows={red} ds={ds} open={open} /></TabsContent>
+            <TabsContent value="resolved"><Resolved ds={ds} rows={resolved} /></TabsContent>
           </Tabs>
         </section>
-        <details className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-2 text-section text-foreground-secondary transition-colors hover:text-foreground">
-            <ChevronRight size={16} className="transition-transform group-open:rotate-90" aria-hidden />Portfolio metrics
-          </summary>
-          <div className="mt-3 flex flex-col gap-6">
-            <HeadlineNumbers />
-            <ReviewWatch />
-            <div className="grid gap-6 xl:grid-cols-2">
-              <BlockerHeatmap />
-              <LoadTop10 />
-            </div>
-          </div>
-        </details>
       </div>
       <DecisionDrawer sel={sel} ds={ds} recorded={sel ? cleared[sel.lead.id] : undefined} onClose={() => setSel(null)} />
     </>
   );
+}
+
+/** One banner, counted from the same grouped, permission-scoped queue as the Needs action list (an issue with several
+ *  rules firing counts once). Danger when a milestone is at risk; warning for routine decisions; none when empty. */
+export function bannerModel(c: { groups: number; milestones: number; dates: number; gates: number; resource: number; other: number }) {
+  if (!c.groups) return null;
+  const parts = [[c.milestones, 'milestone risk', 'milestone risks'], [c.dates, 'date approval', 'date approvals'], [c.gates, 'gate review', 'gate reviews'],
+    [c.resource, 'resource intervention', 'resource interventions'], [c.other, 'other decision', 'other decisions']] as const;
+  return {
+    tone: c.milestones ? 'danger' as const : 'warning' as const,
+    title: `${c.groups} ${c.groups === 1 ? 'decision needs' : 'decisions need'} your attention`,
+    detail: parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`).join(' · '),
+  };
+}
+
+function NeedsActionBanner({ onReview, ...c }: { groups: number; milestones: number; dates: number; gates: number; resource: number; other: number; onReview: () => void }) {
+  const m = bannerModel(c);
+  if (!m) return null;
+  return <ActionBanner tone={m.tone} icon={m.tone === 'danger' ? AlertTriangle : Inbox} title={m.title} detail={m.detail} action={{ label: 'Review decisions', onClick: onReview }} />;
 }
 
 const Count = ({ n }: { n: number }) => <span className="tabular-nums text-foreground-tertiary">{n}</span>;
@@ -245,7 +234,8 @@ function FollowingUp({ list, ds, selected, onSelect }: { list: Exception[]; ds: 
 
 // ---- Resolved: decisions closed by the head, plus answered asks --------------------------------------------
 
-function Resolved({ ds }: { ds: DescribeState }) {
+/** The head's decisions that are history: decided asks and recorded decisions whose rule no longer fires. */
+function useResolvedRows(ds: DescribeState) {
   const cleared = useStore((s) => s.clearedExceptions);
   const actionLog = useStore((s) => s.actionLog);
   const head = headId(ds);
@@ -277,6 +267,11 @@ function Resolved({ ds }: { ds: DescribeState }) {
     }
     return out.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
   }, [cleared, actionLog, ds, head]);
+  return rows;
+}
+type ResolvedRow = ReturnType<typeof useResolvedRows>[number];
+
+function Resolved({ ds, rows }: { ds: DescribeState; rows: ResolvedRow[] }) {
   if (!rows.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No resolved decisions.</p>;
   const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
   return (
@@ -303,36 +298,6 @@ function Resolved({ ds }: { ds: DescribeState }) {
   );
 }
 
-// ---- Red projects: which milestones are threatened ---------------------------------------------------------
-
-function RedProjectsTable({ rows, ds, open }: { rows: { p: Project; impact: ReturnType<typeof milestoneImpact> }[]; ds: DescribeState; open: Exception[] }) {
-  if (!rows.length) return <p className="px-4 py-3 text-table text-foreground-secondary">No project is at red.</p>;
-  const person = (id?: string) => (id ? ds.people.find((p) => p.id === id)?.name ?? id : '–');
-  const team = (id: string) => shortTeam(ds.teams.find((t) => t.id === id)?.name ?? id);
-  const decisions = (pid: string) => open.filter((e) => describeException(e, ds).project?.id === pid).length;
-  return (
-    <div className={table.wrap}>
-      <table className={cx(table.table, 'min-w-[900px]')}>
-        <thead><tr><TH className="w-[26%]">Project</TH><TH>Team</TH><TH>Owner</TH><TH>Stage</TH><TH>Milestone</TH><TH>Committed → forecast</TH><TH className="text-right">Variance</TH><TH className="text-right">Decisions</TH></tr></thead>
-        <tbody>
-          {rows.map(({ p, impact }) => (
-            <tr key={p.id} className={table.tr}>
-              <td className={cx(table.td, 'max-w-[260px] truncate')}><Link to={`/projects/${p.id}`} className="font-medium text-foreground underline-offset-2 hover:underline">{p.name}</Link></td>
-              <td className={cx(table.td, 'whitespace-nowrap')}>{team(p.teamId)}</td>
-              <td className={cx(table.td, 'whitespace-nowrap')}>{person(p.ownerId)}</td>
-              <td className={cx(table.td, 'whitespace-nowrap')}>{p.onHold ? 'On hold' : STAGE_LABEL[p.stage]}</td>
-              <td className={cx(table.td, 'max-w-[180px] truncate')} title={p.nextMilestone ?? undefined}>{p.nextMilestone ?? '–'}</td>
-              <td className={cx(table.td, 'whitespace-nowrap tabular-nums')}>{impact.committed ? fmtShort(impact.committed) : '–'} → {impact.forecast ? fmtShort(impact.forecast) : '–'}</td>
-              <td className={cx(table.td, 'text-right tabular-nums', (impact.varianceDays ?? 0) > 0 && 'text-danger')}>{signed(impact.varianceDays)}</td>
-              <td className={cx(table.td, 'text-right tabular-nums')}>{decisions(p.id)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 function ExportMenu() {
   const item = 'flex h-8 cursor-pointer items-center gap-2 rounded-input px-2 text-table text-foreground outline-none data-[highlighted]:bg-surface-hover';
   const run = async (kind: 'xlsx' | 'pptx') => {
@@ -351,129 +316,6 @@ function ExportMenu() {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
-  );
-}
-
-// ---- Weekly review watch (client Q3): reviews due, MOM actions, date changes, top blockers --------------------
-
-function ReviewWatch() {
-  const s = useStore();
-  const name = (pid: string) => s.projects.find((p) => p.id === pid)?.name ?? pid;
-  const team = (id: string) => shortTeam(s.teams.find((t) => t.id === id)?.name ?? id);
-  const reviews = useMemo(() => reviewsDue(s.projects, s.demoToday), [s.projects, s.demoToday]);
-  const mom = useMemo(() => momActions(s.moms, s.tasks, s.demoToday), [s.moms, s.tasks, s.demoToday]);
-  const changes = useMemo(() => dateChangesByProject(s.dateChanges, s.tasks, s.requests).slice(0, 5), [s.dateChanges, s.tasks, s.requests]);
-  const blockers = useMemo(() => topBlockers(s.requests, s.demoToday), [s.requests, s.demoToday]);
-  const row = 'flex items-center justify-between gap-3 border-b border-border px-4 py-3 text-table text-foreground transition-colors last:border-0 hover:bg-surface-hover';
-  const empty = (text: string) => <p className="px-4 py-3 text-table text-foreground-secondary">{text}</p>;
-  return (
-    <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-      <Panel title="Reviews in 15–30 days" count={reviews.length} className="min-w-0">
-        {reviews.slice(0, 5).map((p) => (
-          <Link key={p.id} to={`/projects/${p.id}`} className={row}>
-            <span className="min-w-0 truncate">{p.name}<span className="block truncate text-meta text-foreground-secondary">{p.nextMilestone}</span></span>
-            <span className="shrink-0 tabular-nums">{fmtShort(p.nextMilestoneDate!)}</span>
-          </Link>
-        ))}
-        {!reviews.length && empty('No reviews in the next 15–30 days.')}
-      </Panel>
-      <Panel title="MOM actions" className="min-w-0"
-        actions={<span className="text-table tabular-nums text-foreground-secondary" title="Overdue / open"><span className={cx(mom.overdue.length > 0 && 'text-danger')}>{mom.overdue.length} overdue</span> / {mom.open.length}</span>}>
-        {mom.overdue.slice(0, 5).map((t) => (
-          <Link key={t.id} to={t.projectId ? `/projects/${t.projectId}` : `/team/${t.teamId}`} className={row}>
-            <span className="min-w-0 truncate">{t.title}</span><span className="shrink-0 tabular-nums text-danger">{fmtShort(t.forecastDate)}</span>
-          </Link>
-        ))}
-        {!mom.overdue.length && (mom.open.length ? <p className="px-4 py-3 text-table text-foreground-secondary">{mom.open.length} open, none overdue.</p> : empty('No open MOM actions.'))}
-      </Panel>
-      <Panel title="Date changes by project" className="min-w-0">
-        {changes.map((c) => (
-          <Link key={c.projectId} to={`/projects/${c.projectId}`} className={row}>
-            <span className="min-w-0 truncate">{name(c.projectId)}</span><span className="shrink-0 tabular-nums">{c.n}</span>
-          </Link>
-        ))}
-        {!changes.length && empty('No date changes.')}
-      </Panel>
-      <Panel title="Top blockers" className="min-w-0">
-        {blockers.map(({ r, age }) => (
-          <Link key={r.id} to={`/requests?id=${r.id}`} className={row}>
-            <span className="min-w-0 truncate">{r.title}<span className="block truncate text-meta text-info">⟶ {team(r.toId)}</span></span>
-            <span className={cx('shrink-0 tabular-nums', age > 14 && 'text-danger')}>{age}d</span>
-          </Link>
-        ))}
-        {!blockers.length && empty('No open blockers.')}
-      </Panel>
-    </div>
-  );
-}
-
-// ---- KPI strip with per-team breakdown on hover ------------------------------------------------------------
-
-type KpiKey = 'open' | 'overdue' | 'dueThisWeek' | 'waiting' | 'needsHead' | 'projectsAtRed';
-const KPIS: { key: KpiKey; deck: keyof DeckRow; label: string; tone: KpiTileProps['tone'] }[] = [
-  // Task-based like the 13 Oct deck they are compared with (src/domain/workitems.ts counting rule).
-  { key: 'open', deck: 'openItems', label: 'Open tasks', tone: 'default' },
-  { key: 'overdue', deck: 'overdue', label: 'Overdue tasks', tone: 'late' },
-  { key: 'dueThisWeek', deck: 'dueThisWeek', label: 'Tasks due this week', tone: 'default' },
-  { key: 'waiting', deck: 'waitingOnOthers', label: 'Tasks waiting on others', tone: 'wait' },
-  { key: 'needsHead', deck: 'needsHead', label: 'Needs head', tone: 'accent' },
-  { key: 'projectsAtRed', deck: 'projectsAtRed', label: 'Projects at red (live)', tone: 'late' },
-];
-type DeckRow = { openItems: number; overdue: number; dueThisWeek: number; waitingOnOthers: number; needsHead: number; projectsAtRed: number };
-
-function HeadlineNumbers() {
-  const total = useKpis();
-  const tasks = useStore((s) => s.tasks);
-  const decisions = useStore((s) => s.decisions);
-  const projects = useStore((s) => s.projects);
-  const teams = useStore((s) => s.teams);
-  const deckKpis = useStore((s) => s.deckKpis) as Record<string, DeckRow>;
-  const today = useStore((s) => s.demoToday);
-  const settings = useStore((s) => s.settings);
-  const perTeam = useMemo(
-    () => Object.keys(deckKpis).map((teamId) => ({
-      teamId,
-      name: shortTeam(teams.find((t) => t.id === teamId)?.name ?? teamId),
-      k: { ...countTasks(tasks, today, teamId), needsHead: needsHead(tasks, decisions, teamId), projectsAtRed: projectsRedNow({ projects, tasks, demoToday: today, settings }, teamId) },
-    })),
-    [deckKpis, teams, tasks, decisions, projects, today, settings],
-  );
-  const deckTotal = (k: keyof DeckRow) => Object.values(deckKpis).reduce((n, r) => n + r[k], 0);
-
-  return (
-    <KpiStrip label="Headline numbers">
-      {KPIS.map(({ key, deck, label, tone }) => (
-        <HoverCard.Root key={key} openDelay={150} closeDelay={50}>
-          <HoverCard.Trigger asChild>
-            <div tabIndex={0} className="h-full bg-surface">
-              <KpiTile
-                label={label}
-                value={total[key]}
-                tone={tone}
-                delta={total[key] - deckTotal(deck)}
-                hint={<span>13 Oct deck: <span className="tabular-nums">{deckTotal(deck)}</span></span>}
-                className="w-full"
-              />
-            </div>
-          </HoverCard.Trigger>
-          <HoverCard.Portal>
-            <HoverCard.Content sideOffset={6} className="z-40 w-64 rounded-card border border-border bg-surface p-3 shadow-popover">
-              <div className="mb-2 text-meta font-medium text-foreground-secondary">{label} by team</div>
-              <table className="w-full text-table">
-                <tbody>
-                  {perTeam.map((t) => (
-                    <tr key={t.teamId} className="border-t border-border first:border-0">
-                      <td className="py-1"><Link to={`/team/${t.teamId}`} className="text-foreground hover:underline">{t.name}</Link></td>
-                      <td className="py-1 text-right tabular-nums">{t.k[key]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </HoverCard.Content>
-          </HoverCard.Portal>
-        </HoverCard.Root>
-      ))}
-    </KpiStrip>
   );
 }
 
@@ -711,100 +553,3 @@ function TaskDates({ id }: { id: string }) {
   return t ? <span className="tabular-nums">{fmtShort(t.committedDate)}</span> : null;
 }
 
-// ---- Department blocker heatmap ----------------------------------------------------------------------------
-
-/** Open requests by receiving team and age; `teamId` limits it to what that team raised (team page, Q4). */
-export function BlockerHeatmap({ teamId }: { teamId?: string }) {
-  const navigate = useNavigate();
-  const requests = useStore((s) => s.requests);
-  const teams = useStore((s) => s.teams);
-  const today = useStore((s) => s.demoToday);
-  const rows = useMemo(() => blockerHeatmap(requests, today, teamId), [requests, today, teamId]);
-  const max = Math.max(1, ...rows.flatMap((r) => r.cells));
-  const name = (id: string) => shortTeam(teams.find((t) => t.id === id)?.name ?? id);
-  const top = rows[0];
-
-  return (
-    <section className="min-w-0" aria-label="Department blocker heatmap">
-      <Panel
-        title="Who is holding work"
-        actions={top && <span className="text-table text-foreground-secondary">most: <span className="font-medium text-danger">{name(top.toId)}</span></span>}
-        bodyClassName="p-4"
-      >
-      <table className="w-full table-fixed text-table">
-        <thead>
-          <tr className="text-meta text-foreground-secondary">
-            <th className="w-[38%] pb-1 text-left font-medium">Receiving</th>
-            {AGE_BUCKETS.map((b) => <th key={b} className="pb-1 font-medium tabular-nums">{b}d</th>)}
-            <th className="pb-1 text-right font-medium">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.toId} className="cursor-pointer transition-colors hover:bg-surface-hover" onClick={() => navigate(`/requests?to=${r.toId}`)} title={`Open ${name(r.toId)} queue`}>
-              <td className="truncate py-1 pr-2">
-                <Link to={`/requests?to=${r.toId}`} onClick={(e) => e.stopPropagation()} className="text-foreground hover:underline">{name(r.toId)}</Link>
-              </td>
-              {r.cells.map((n, i) => {
-                const pct = n ? 12 + Math.round((n / max) * 58) : 0; // capped at 70% so ink text stays >= 4.5:1
-                return (
-                  <td key={i} className="p-0.5">
-                    <div
-                      className={cx('grid h-7 place-items-center rounded text-meta font-medium tabular-nums', n ? 'text-foreground' : 'text-foreground-tertiary')}
-                      style={{ background: n ? `color-mix(in srgb, var(--heat) ${pct}%, var(--heat-base))` : 'var(--background-secondary)' }}
-                    >
-                      {n || '·'}
-                    </div>
-                  </td>
-                );
-              })}
-              <td className="py-1 text-right font-medium tabular-nums">{r.total}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length === 0 && <p className="text-table text-foreground-secondary">No open requests.</p>}
-      </Panel>
-    </section>
-  );
-}
-
-// ---- Load per person ---------------------------------------------------------------------------------------
-
-function LoadTop10() {
-  const tasks = useStore((s) => s.tasks);
-  const people = useStore((s) => s.people);
-  const today = useStore((s) => s.demoToday);
-  const cap = useStore((s) => s.settings.r5WeeklyCapacity);
-  const projects = useStore((s) => s.projects);
-  const rows = useMemo(() => topLoad({ tasks, people, demoToday: today, projects }), [tasks, people, today, projects]);
-  const scale = Math.max(cap * 1.5, ...rows.map((r) => r.load));
-  return (
-    <section aria-label="Load per person">
-      <Panel title="Load this week · top 10" actions={<span className="text-table tabular-nums text-foreground-secondary">cap {cap}</span>} bodyClassName="p-4">
-        <ul className="flex flex-col gap-2">
-          {rows.map(({ person, load }) => (
-            <li key={person.id} className="grid grid-cols-[130px_1fr_32px] items-center gap-2 text-table">
-              <span className="truncate">{person.name}</span>
-              <span className="relative h-2 rounded-full bg-surface-active">
-                <span className={cx('absolute inset-y-0 left-0 rounded-full', load > cap * 1.2 ? 'bg-danger' : load > cap ? 'bg-warning' : 'bg-neutral')} style={{ width: `${(load / scale) * 100}%` }} />
-                <span aria-hidden className="absolute -top-1 h-4 w-px bg-foreground" style={{ left: `${(cap / scale) * 100}%` }} />
-              </span>
-              <span className={cx('text-right tabular-nums', load > cap * 1.2 ? 'text-danger' : load > cap && 'text-warning')}>{load}</span>
-            </li>
-          ))}
-        </ul>
-      </Panel>
-    </section>
-  );
-}
-
-// ---- Portfolio board ---------------------------------------------------------------------------------------
-
-/** Stage board for a team or the whole portfolio: the shared Projects board (one implementation, src/features/project/views). */
-export function PortfolioBoard({ teamId }: { teamId?: string }) {
-  const rows = useProjectRows();
-  const today = useStore((s) => s.demoToday);
-  const mine = useMemo(() => (teamId ? rows.filter((r) => r.p.teamId === teamId) : rows), [rows, teamId]);
-  return <ProjectBoard rows={mine} today={today} />;
-}

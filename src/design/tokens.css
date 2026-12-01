@@ -1,4 +1,6 @@
-/* R&D Control Tower design tokens: one light theme, Geist-inspired. Spec: docs/DESIGN_SYSTEM.md.
+/* R&D Control Tower design tokens: one design system with Light and Dark variants, Geist-inspired.
+   Spec: docs/DESIGN_SYSTEM.md. The theme is chosen on <html data-theme="light|dark"> by src/app/theme.ts;
+   components only ever use these semantic names, never theme-specific classes.
    Semantic names are canonical. The short legacy names at the bottom alias them so existing classes
    (bg-canvas, text-ink, border-line, text-late ...) keep working; new code uses the semantic names. */
 :root {
@@ -26,20 +28,29 @@
   --danger-hover: #a51818;
   --focus: #2563eb;
 
-  /* Status. Text colour >= 4.5:1 on white and on its own soft tint. */
-  --success: #067647; /* completed / on track */
+  /* KPI strips and analytical tiles: visible outer border and dividers (Phase 05.1). */
+  --border-kpi: #d4d4d4;
+
+  /* Status. Text colour >= 4.5:1 on white and on its own soft tint. `-indicator`: dots, bars, chart fills
+     (>= 3:1 against the surface, WCAG 1.4.11). */
+  --success: #15803d; /* completed / on track / approved */
+  --success-indicator: #15803d; /* white text on it: 5.0:1 */
   --success-soft: #ecfdf3;
   --success-border: #abefc6;
   --warning: #b45309; /* at risk / pending intervention */
+  --warning-indicator: #b45309;
   --warning-soft: #fffbeb;
   --warning-border: #fde68a;
-  --danger: #c81e1e; /* overdue / delayed / critical */
+  --danger: #b91c1c; /* overdue / delayed / critical */
+  --danger-indicator: #b91c1c;
   --danger-soft: #fef2f2;
   --danger-border: #fecaca;
-  --info: #2563eb; /* in progress / waiting on another team */
+  --info: #1d4ed8; /* in progress / current stage / under review */
+  --info-indicator: #1d4ed8;
   --info-soft: #eff6ff;
   --info-border: #bfdbfe;
-  --neutral: #737373; /* not started / inactive / on hold */
+  --neutral: #666666; /* not started / inactive / on hold / unknown; 5.3:1 on its soft tint */
+  --neutral-indicator: #8f8f8f; /* 3.2:1 */
   --neutral-soft: #f5f5f5;
   --neutral-border: #e5e5e5;
 
@@ -58,6 +69,8 @@
   /* Materials */
   --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 8px rgba(0, 0, 0, 0.04), 0 16px 24px rgba(0, 0, 0, 0.06);
   --overlay: rgba(0, 0, 0, 0.32);
+  /* The Amber logo is a light-background asset: in dark mode it sits on this neutral plate (never inverted). */
+  --logo-plate: transparent;
 
   /* Legacy aliases (do not use in new code). */
   --canvas: var(--background-secondary);
@@ -76,4 +89,55 @@
   --wait-soft: var(--info-soft);
   --hold: var(--neutral);
   --hold-soft: var(--neutral-soft);
+}
+
+/* ---- Dark variant (same names, different values). Contrast checked against --background-secondary / --surface:
+   text >= 4.5:1, indicators and control edges >= 3:1. ------------------------------------------------------- */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --background: #0a0a0a;
+  --background-secondary: #0a0a0a;
+  --surface: #111111;
+  --surface-hover: #1a1a1a;
+  --surface-active: #262626;
+
+  --foreground: #ededed;
+  --foreground-secondary: #a1a1a1;
+  --foreground-tertiary: #8f8f8f;
+
+  --border: #2e2e2e;
+  --border-hover: #404040;
+  --border-strong: #737373;
+  --border-kpi: #404040;
+
+  --primary: #fafafa;
+  --primary-foreground: #171717;
+  --primary-hover: #d4d4d4;
+  --danger-hover: #fca5a5;
+  --focus: #60a5fa;
+
+  --success: #4ade80;
+  --success-indicator: #22c55e;
+  --success-soft: #0b2416;
+  --success-border: #166534;
+  --warning: #fbbf24;
+  --warning-indicator: #f59e0b;
+  --warning-soft: #2a1d06;
+  --warning-border: #78350f;
+  --danger: #f87171;
+  --danger-indicator: #ef4444;
+  --danger-soft: #2b1111;
+  --danger-border: #7f1d1d;
+  --info: #60a5fa;
+  --info-indicator: #3b82f6;
+  --info-soft: #0e1a33;
+  --info-border: #1e3a8a;
+  --neutral: #a3a3a3;
+  --neutral-indicator: #737373;
+  --neutral-soft: #1a1a1a;
+  --neutral-border: #333333;
+
+  --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
+  --logo-plate: #fafafa;
 }

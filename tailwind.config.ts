@@ -1,7 +1,7 @@
 import type { Config } from 'tailwindcss';
 
 const v = (name: string) => `var(--${name})`;
-const status = (n: string) => ({ DEFAULT: v(n), soft: v(`${n}-soft`), border: v(`${n}-border`) });
+const status = (n: string) => ({ DEFAULT: v(n), soft: v(`${n}-soft`), border: v(`${n}-border`), indicator: v(`${n}-indicator`) });
 
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -12,7 +12,7 @@ export default {
         background: { DEFAULT: v('background'), secondary: v('background-secondary') },
         surface: { DEFAULT: v('surface'), hover: v('surface-hover'), active: v('surface-active') },
         foreground: { DEFAULT: v('foreground'), secondary: v('foreground-secondary'), tertiary: v('foreground-tertiary') },
-        border: { DEFAULT: v('border'), hover: v('border-hover'), strong: v('border-strong') },
+        border: { DEFAULT: v('border'), hover: v('border-hover'), strong: v('border-strong'), kpi: v('border-kpi') },
         primary: { DEFAULT: v('primary'), foreground: v('primary-foreground') },
         focus: v('focus'),
         success: status('success'),

@@ -7,7 +7,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
 import {
   Ban, Bell, Check, ChevronRight, ChevronsUpDown, ClipboardList, FolderKanban, LayoutDashboard,
-  FlaskConical, Gauge, Inbox, ListChecks, Menu, PanelLeftClose, PanelLeftOpen, Scale, Search, Send, ShieldCheck, Users, Video, X, type LucideIcon,
+  FlaskConical, Gauge, Monitor, Moon, Sun, BarChart3, Inbox, ListChecks, Menu, PanelLeftClose, PanelLeftOpen, Scale, Search, Send, ShieldCheck, Users, Video, X, type LucideIcon,
 } from 'lucide-react';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -19,6 +19,7 @@ import amberLogo from './amber-logo.png';
 import { CommandPalette, openPalette } from './CommandPalette';
 import { WorkItemDrawer } from '../features/workitem/WorkItemDrawer';
 import { PresenterGuide, PresenterMenu } from './Presenter';
+import { useAppearance, type Appearance } from './theme';
 import { ErrorBoundary } from './ErrorBoundary';
 import { activeNavKey, navFor, type NavIcon, type NavItem } from './nav';
 import { homeOf, PERSONAS } from './personas';
@@ -27,6 +28,7 @@ import { homeOf, PERSONAS } from './personas';
 export { Avatar, PageHeader };
 
 const ICON: Record<NavIcon, LucideIcon> = {
+  dashboard: BarChart3,
   labs: FlaskConical, tower: LayoutDashboard, portfolio: LayoutDashboard, projects: FolderKanban, approvals: ShieldCheck, requests: Send, incoming: Inbox,
   teams: Users, team: Users, tasks: ListChecks, workload: Gauge, ledger: Scale, meetings: Video, myday: ClipboardList,
 };
@@ -97,10 +99,11 @@ function Sidebar({ collapsed, onToggle, onClose }: { collapsed: boolean; onToggl
   return (
     <div className="flex h-full w-full flex-col">
       <div className={cx('flex h-14 shrink-0 items-center gap-3 border-b border-border', collapsed ? 'justify-center px-2' : 'px-4')}>
-        <Link to={home} className="flex min-w-0 items-center gap-3 rounded-input" aria-label="R&D Control Tower home">
+        <Link to={home} className="flex min-w-0 items-center gap-2 rounded-input" aria-label="R&D Control Tower home">
+          {/* The logo is a light-background asset: in dark mode it sits on a neutral plate (--logo-plate), never inverted. */}
           {collapsed
-            ? <span className="block h-6 w-6 overflow-hidden"><img src={amberLogo} alt="Amber" className="h-6 max-w-none" /></span>
-            : <img src={amberLogo} alt="Amber" className="h-6 w-auto shrink-0" />}
+            ? <span className="block h-7 w-7 overflow-hidden rounded bg-[var(--logo-plate)] p-0.5"><img src={amberLogo} alt="Amber" className="h-6 max-w-none" /></span>
+            : <span className="shrink-0 rounded bg-[var(--logo-plate)] px-1 py-0.5"><img src={amberLogo} alt="Amber" className="h-6 w-auto" /></span>}
           {!collapsed && <span className="truncate text-table font-semibold text-foreground">R&amp;D Control Tower</span>}
         </Link>
         {onClose && <IconButton label="Close navigation" className="ml-auto" onClick={onClose}><X size={16} /></IconButton>}
@@ -127,9 +130,43 @@ function Sidebar({ collapsed, onToggle, onClose }: { collapsed: boolean; onToggl
             {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <><PanelLeftClose size={16} aria-hidden /><span>Collapse</span></>}
           </button>
         )}
+        <AppearanceMenu collapsed={collapsed} />
         <PersonaMenu collapsed={collapsed} />
       </div>
     </div>
+  );
+}
+
+const APPEARANCE: { value: Appearance; label: string; icon: LucideIcon }[] = [
+  { value: 'light', label: 'Light', icon: Sun }, { value: 'dark', label: 'Dark', icon: Moon }, { value: 'system', label: 'System', icon: Monitor },
+];
+
+/** Light / Dark / System (src/app/theme.ts). A per-browser preference, kept across reset, scenarios and personas. */
+function AppearanceMenu({ collapsed }: { collapsed: boolean }) {
+  const [appearance, setAppearance] = useAppearance();
+  const cur = APPEARANCE.find((a) => a.value === appearance) ?? APPEARANCE[0];
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger aria-label={`Appearance: ${cur.label}`} title={collapsed ? `Appearance: ${cur.label}` : undefined}
+        className={cx('flex h-9 w-full items-center gap-2.5 rounded-input text-table text-foreground-secondary hover:bg-surface-hover hover:text-foreground', collapsed ? 'justify-center' : 'px-2.5')}>
+        <cur.icon size={16} aria-hidden />
+        {!collapsed && <><span>Appearance</span><span className="ml-auto text-meta text-foreground-tertiary">{cur.label}</span></>}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content side="top" align="start" sideOffset={6} className="z-[60] w-44 rounded-card border border-border bg-surface p-1 shadow-popover">
+          <DropdownMenu.Label className="px-2 py-1.5 text-meta font-medium text-foreground-secondary">Appearance</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={appearance} onValueChange={(v) => setAppearance(v as Appearance)}>
+            {APPEARANCE.map((a) => (
+              <DropdownMenu.RadioItem key={a.value} value={a.value}
+                className="flex cursor-pointer items-center gap-2.5 rounded-input px-2 py-1.5 text-table text-foreground outline-none data-[highlighted]:bg-surface-hover">
+                <a.icon size={14} aria-hidden /><span className="flex-1">{a.label}</span>
+                <DropdownMenu.ItemIndicator><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 

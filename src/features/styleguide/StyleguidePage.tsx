@@ -1,9 +1,10 @@
 // #/styleguide: the live reference for docs/DESIGN_SYSTEM.md. Every sample renders the real component.
-import { CalendarX, Gavel, MoreHorizontal, Search, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, CalendarX, Gavel, Inbox, MoreHorizontal, Search, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useAppearance } from '../../app/theme';
 import {
-  ActionCard, Avatar, Badge, button, DatePair, Dialog, Drawer, EmptyState, Field, IconButton, Input, KpiStrip, KpiTile, PageHeader,
+  ActionBanner, ActionCard, Avatar, Badge, button, DatePair, Dialog, Drawer, EmptyState, Field, IconButton, Input, KpiStrip, KpiTile, PageHeader,
   Panel, RagDot, Segmented, Select, SimulatedTag, StageRail, StatusBadge, StatusDot, table, Tabs, TabsContent, TabsList, TabsTrigger,
   Textarea, WaitingChip, cx,
 } from '../../design';
@@ -51,7 +52,17 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Semantic families: name, meaning, soft surface + border, text, indicator (literal classes for Tailwind). */
+const FAMILIES = [
+  ['Success', 'On track · completed · approved', 'border-success-border bg-success-soft', 'text-success', 'bg-success-indicator'],
+  ['Warning', 'At risk · pending · pressure', 'border-warning-border bg-warning-soft', 'text-warning', 'bg-warning-indicator'],
+  ['Danger', 'Delayed · overdue · overload', 'border-danger-border bg-danger-soft', 'text-danger', 'bg-danger-indicator'],
+  ['Information', 'In progress · current stage · under review', 'border-info-border bg-info-soft', 'text-info', 'bg-info-indicator'],
+  ['Neutral', 'Not started · on hold · unknown · no schedule', 'border-neutral-border bg-neutral-soft', 'text-neutral', 'bg-neutral-indicator'],
+] as const;
+
 export function StyleguidePage() {
+  const [appearance, setAppearance] = useAppearance();
   const [dialog, setDialog] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [seg, setSeg] = useState<'all' | 'red' | 'amber'>('all');
@@ -177,6 +188,40 @@ export function StyleguidePage() {
             <KpiTile label="Waiting on others" value={91} tone="wait" delta={-4} />
             <KpiTile label="Projects at red" value={16} tone="late" />
           </KpiStrip>
+        </div>
+      </Section>
+
+      <Section title="Appearance and semantic colour">
+        <div className="flex flex-col gap-4">
+          <Row label="Theme">
+            {(['light', 'dark', 'system'] as const).map((a) => (
+              <button key={a} type="button" aria-pressed={appearance === a} onClick={() => setAppearance(a)} className={button(appearance === a ? 'primary' : 'secondary')}>{a[0].toUpperCase() + a.slice(1)}</button>
+            ))}
+          </Row>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {FAMILIES.map(([k, use, box, text, dot]) => (
+              <div key={k} className={cx('rounded-card border p-3', box)}>
+                <div className={cx('flex items-center gap-2 text-panel', text)}><span aria-hidden className={cx('h-2.5 w-2.5 rounded-full', dot)} />{k}</div>
+                <p className="mt-1 text-meta text-foreground-secondary">{use}</p>
+              </div>
+            ))}
+          </div>
+          <KpiStrip label="Analytical KPI tiles">
+            <KpiTile label="Total projects" value={62} />
+            <KpiTile label="On track" value={4} tone="ok" hint="Live health" />
+            <KpiTile label="At risk" value={27} tone="risk" />
+            <KpiTile label="Delayed" value={7} tone="late" />
+            <KpiTile label="Unknown" value={19} hint="Deck status only" />
+          </KpiStrip>
+          <KpiStrip label="Operational KPI strip">
+            <KpiTile label="Needs action" value={8} tone="late" emphasis selected onClick={() => undefined} hint="Decisions waiting for you" />
+            <KpiTile label="Following up" value={1} tone="risk" onClick={() => undefined} />
+            <KpiTile label="Resolved" value={3} tone="ok" onClick={() => undefined} />
+          </KpiStrip>
+          {(['danger', 'warning', 'info', 'success', 'neutral'] as const).map((t) => (
+            <ActionBanner key={t} tone={t} icon={t === 'danger' ? AlertTriangle : Inbox} title={t === 'danger' ? '8 decisions need your attention' : t === 'warning' ? '4 approvals pending' : t === 'info' ? '2 activities due today' : t === 'success' ? 'No pending decisions' : '1 booking conflict requires resolution'}
+              detail={t === 'danger' ? '3 milestone risks · 2 date approvals · 3 gate reviews' : undefined} action={t === 'success' ? undefined : { label: 'Review', onClick: () => undefined }} />
+          ))}
         </div>
       </Section>
 

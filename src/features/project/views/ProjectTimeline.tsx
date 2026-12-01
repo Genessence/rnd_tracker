@@ -15,7 +15,7 @@ import { byBoardOrder, type ProjectRow } from './rows';
 /** Rows in board order: exactly the filtered rows, nothing added or dropped. */
 export const timelineRows = (rows: ProjectRow[], today: string) => [...rows].sort(byBoardOrder(today));
 
-const FILL = { completed: 'bg-foreground-secondary text-primary-foreground', current: 'bg-info text-primary-foreground', upcoming: 'border border-border-strong bg-surface-active text-foreground', skipped: '', merged: 'border border-dashed border-foreground-secondary bg-surface text-foreground-secondary' } as const;
+const FILL = { completed: 'bg-success-indicator text-primary-foreground', current: 'bg-info-indicator text-primary-foreground', upcoming: 'border border-border-strong bg-surface-active text-foreground', skipped: '', merged: 'border border-dashed border-foreground-secondary bg-surface text-foreground-secondary' } as const;
 const range = (s: Span) => `${fmtShort(s.from)} – ${fmtShort(s.to)}`;
 
 export function ProjectTimelineView({ rows, today, emptyText = 'No projects match the filters.' }: { rows: ProjectRow[]; today: string; emptyText?: string }) {
@@ -76,7 +76,7 @@ export function ProjectTimelineView({ rows, today, emptyText = 'No projects matc
         <button type="button" className={button('secondary')} onClick={() => setSignal((n) => n + 1)}>Today</button>
         <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-meta text-foreground-secondary" aria-label="Legend">
           <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-3 w-5 rounded-sm bg-info" />Current stage</li>
-          <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-3 w-5 rounded-sm bg-foreground-secondary" />Completed</li>
+          <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-3 w-5 rounded-sm bg-success-indicator" />Completed</li>
           <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-3 w-5 rounded-sm border border-dashed border-border-strong" />Baseline</li>
           <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-3 w-0.5 bg-foreground" />Committed</li>
           <li className="inline-flex items-center gap-1.5"><span aria-hidden className="h-2.5 w-2.5 rotate-45 border-2 border-foreground bg-surface" />Committed milestone (no stage plan)</li>

@@ -12,12 +12,13 @@ const labels = (id: string) => navFor(s(), id).map((n) => n.label);
 
 describe('role navigation', () => {
   it('each persona gets its own menu', () => {
-    expect(labels('p-mahender')).toEqual(['Control Tower', 'Projects', 'Approvals', 'Requests', 'Teams', 'Labs', 'Delay ledger', 'Meetings']);
-    expect(labels('p-satbir-singh')).toEqual(['Team workspace', 'My Day', 'Projects', 'Team tasks', 'Requests', 'Workload', 'Labs', 'Delay ledger', 'Meetings']);
+    // Phase 05.1: Dashboard for the head, team leads, supporting leads and Management; menu order per the 05.1 spec.
+    expect(labels('p-mahender')).toEqual(['Control Tower', 'Dashboard', 'Projects', 'Approvals', 'Requests', 'Teams', 'Delay ledger', 'Meetings', 'Labs']);
+    expect(labels('p-satbir-singh')).toEqual(['Team workspace', 'Dashboard', 'My Day', 'Projects', 'Team tasks', 'Requests', 'Workload', 'Delay ledger', 'Meetings', 'Labs']);
     expect(labels('p-jatin-sharma')).toEqual(['My Day', 'My projects', 'My requests', 'Meetings']);
-    expect(labels('p-dhiraj-gupta')).toEqual(['Team workspace', 'Incoming requests', 'Team tasks', 'My Day', 'Projects', 'Workload', 'Labs']);
+    expect(labels('p-dhiraj-gupta')).toEqual(['Team workspace', 'Dashboard', 'Incoming requests', 'Team tasks', 'My Day', 'Projects', 'Workload', 'Labs']);
     expect(labels('p-dqa-lead')).toEqual(['Approvals', 'My Day', 'Requests', 'Projects', 'Delay ledger']);
-    expect(labels('p-management-lead')).toEqual(['Portfolio', 'Projects', 'Delay ledger']);
+    expect(labels('p-management-lead')).toEqual(['Dashboard', 'Portfolio', 'Delay ledger']);
     expect(labels('p-deepak-kumar')[0]).toBe('Labs'); // lab lead coordinates test slots
   });
 
@@ -27,7 +28,8 @@ describe('role navigation', () => {
       for (const n of navFor(s(), p.id)) expect(canAccessRoute(s(), p.id, n.to.split('?')[0])).toBe(true);
     }
     expect(homeOf('p-dqa-lead')).toBe('/approvals');
-    expect(homeOf('p-management-lead')).toBe('/portfolio');
+    expect(homeOf('p-management-lead')).toBe('/dashboard');
+    for (const id of ['p-jatin-sharma', 'p-dqa-lead']) expect(canAccessRoute(s(), id, '/dashboard')).toBe(false);
     expect(homeOf('p-dhiraj-gupta')).toBe('/team/electronics');
   });
 

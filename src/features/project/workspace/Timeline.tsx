@@ -208,7 +208,7 @@ function ActivityMarks({ sc, a, id, layers, driving, row }: { sc: Scale; a: Plan
     row && row.totalFloat !== null ? `Float ${row.totalFloat} working days` : '',
     driving ? 'On the driving path' : '',
   ].filter(Boolean).join(' · ');
-  const tone = a.status === 'DONE' ? 'bg-foreground-secondary' : late ? 'bg-danger' : a.status === 'BLOCKED' ? 'bg-warning' : a.status === 'IN_PROGRESS' ? 'bg-info' : 'border border-foreground-secondary bg-surface-active';
+  const tone = a.status === 'DONE' ? 'bg-success-indicator' : late ? 'bg-danger-indicator' : a.status === 'BLOCKED' ? 'bg-warning-indicator' : a.status === 'IN_PROGRESS' ? 'bg-info-indicator' : 'border border-foreground-secondary bg-surface-active';
   const fb = sc.bar(b.forecast.from, b.forecast.to);
   let node: ReactNode = null;
   if (layers.forecast) node = (
@@ -231,11 +231,11 @@ function Legend() {
   return (
     <ul className="flex gap-x-4 gap-y-1 overflow-x-auto whitespace-nowrap text-meta text-foreground-secondary sm:flex-wrap sm:whitespace-normal" aria-label="Legend">
       <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm border border-dashed border-border-strong" />Baseline</li>
-      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-info" />Forecast (in progress)</li>
+      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-info-indicator" />Forecast (in progress)</li>
       <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm border border-foreground-secondary bg-surface-active" />Not started</li>
-      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-warning" />Blocked</li>
-      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-danger" />Forecast after committed</li>
-      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-foreground-secondary" />Done</li>
+      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-warning-indicator" />Blocked</li>
+      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-danger-indicator" />Forecast after committed</li>
+      <li className={item}><span aria-hidden className="h-3 w-5 rounded-sm bg-success-indicator" />Done</li>
       <li className={item}><span aria-hidden className="h-3 w-0.5 bg-foreground" />Committed</li>
       <li className={item}><span aria-hidden className="h-2 w-2 rounded-full bg-success" />Actual</li>
       <li className={item}><span aria-hidden className="h-2.5 w-2.5 rotate-45 border-2 border-foreground bg-foreground" />Stage milestone</li>

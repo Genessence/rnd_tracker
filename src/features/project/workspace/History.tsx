@@ -7,7 +7,7 @@ import { useStore } from '../../../store/store';
 import { usePersonName } from '../../gate/DeliverablesPanel';
 import { HISTORY_KIND_LABEL, projectHistory, type HistoryKind } from './model';
 
-const DOT = { success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', neutral: 'bg-foreground-tertiary' } as const;
+const DOT = { success: 'bg-success-indicator', warning: 'bg-warning-indicator', danger: 'bg-danger-indicator', neutral: 'bg-neutral-indicator' } as const;
 
 export function History({ project: p }: { project: Project }) {
   const actionLog = useStore((s) => s.actionLog);
